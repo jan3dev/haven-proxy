@@ -131,7 +131,8 @@ Windows that is `C:\Users\<you>\.config\opencode\opencode.json`, *not* `%APPDATA
 `$OPENCODE_CONFIG_DIR` and `$XDG_CONFIG_HOME` are honored if you've set them.
 
 `haven-proxy logout` reverses both: removes the saved key and removes the provider entries
-(including the default model, when it points at a Haven provider).
+(including the default model, when it points at a Haven provider, and the outside-folder rule
+described below).
 
 Two entries get written, because there are two ways to reach Haven:
 
@@ -154,6 +155,22 @@ keeps the enclave attestation warm across sessions, so the first prompt is fast;
   checkbox; `--default-model` re-enables it.
 - OpenCode remembers the last-used model per project, so the default only applies to fresh
   sessions/projects.
+
+**Outside-folder prompt.** OpenCode lets a session read and change files outside the folder you
+started it in. By default, `login` (and the tray app) adds one rule to the top-level `permissions`
+list, so OpenCode asks you first:
+
+```json
+{ "permissions": [{ "action": "external_directory", "resource": "*", "effect": "ask" }] }
+```
+
+- **The rule applies to every OpenCode provider, not only Haven** — it is a global OpenCode setting.
+- It is a prompt, not a sandbox. OpenCode finds the paths in a shell command on a best-effort basis.
+- It uses OpenCode's current `permissions` syntax; an old OpenCode release may not read it.
+- If your config already has an `external_directory` rule (or the legacy `permission` object sets
+  one), yours stays and nothing is added.
+- Opt out with `haven-proxy login --no-external-dir-prompt`, the tray menu toggle, or the installer
+  checkbox; `--external-dir-prompt` re-enables it.
 
 **Manual setup** (if you prefer to manage `opencode.json` yourself, e.g. in a project file):
 

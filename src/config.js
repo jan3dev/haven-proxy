@@ -236,6 +236,35 @@ function havenProviders(baseURL, proxyPort, models) {
   };
 }
 
+// OpenCode allows paths outside the session folder by default. This rule makes
+// it prompt first. It is top-level, so it covers every provider, not only ours.
+const EXTERNAL_DIR_RULE = { action: "external_directory", resource: "*", effect: "ask" };
+
+// The rule carries no owner marker, so an exact match is the only thing we treat as ours.
+const isExternalDirRule = (rule) =>
+  Object.entries(EXTERNAL_DIR_RULE).every(([key, value]) => rule?.[key] === value);
+
+const hasExternalDirRule = (doc) =>
+  Array.isArray(doc.permissions) && doc.permissions.some(isExternalDirRule);
+
+// We add the rule only when the user has no outside-directory policy of their
+// own, in either the current `permissions` array or the legacy `permission`
+// object. The write and the staleness check both use this predicate (same
+// mirroring contract as isManagedModel).
+const canAddExternalDirRule = (doc) =>
+  (doc.permissions === undefined || Array.isArray(doc.permissions)) &&
+  !doc.permissions?.some((rule) => rule?.action === EXTERNAL_DIR_RULE.action) &&
+  doc.permission?.external_directory === undefined;
+
+// Returns whether anything was removed. An emptied array goes too, so logout
+// leaves no stub behind.
+function stripExternalDirRule(doc) {
+  if (!hasExternalDirRule(doc)) return false;
+  doc.permissions = doc.permissions.filter((rule) => !isExternalDirRule(rule));
+  if (!doc.permissions.length) delete doc.permissions;
+  return true;
+}
+
 // A valid cost block already on disk, or null. Only the "haven" entry is
 // consulted — both managed entries are always written together, so they agree.
 function existingCost(doc, id) {
@@ -290,7 +319,8 @@ function sameEntry(actual, want) {
 // `catalog` (optional, from resolveCatalog) feeds the resolution in resolveModels.
 // With `setDefaultModel`, a missing or managed-but-outdated top-level `model`
 // also counts as stale — a third-party value never does (mirror of the write).
-export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel } = {}) {
+// With `externalDirPrompt`, so does a missing outside-directory rule we may add.
+export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt } = {}) {
   const path = opencodeConfigPath();
   let doc;
   try {
@@ -309,6 +339,7 @@ export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, cata
         (doc.model === undefined || (isManagedModel(doc.model) && doc.model !== desired)),
     );
   }
+  if (externalDirPrompt && !stale) stale = canAddExternalDirRule(doc);
   return { path, registered, stale };
 }
 
@@ -317,7 +348,10 @@ export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, cata
 // `setDefaultModel`, also points OpenCode's top-level `model` at haven-local for
 // a faster first prompt — but only when the key is absent or already ours
 // (`defaultModel` reports what was written, `keptModel` a value we refused to touch).
-export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel } = {}) {
+// With `externalDirPrompt`, also makes OpenCode ask before it touches a path
+// outside the session folder. The result's `externalDirPrompt` is "set" when our
+// rule is in place, "kept" when the user's own policy stays, else null.
+export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt } = {}) {
   const path = opencodeConfigPath();
   assertWritable(path);
   const { doc, existed } = readJsonDoc(path);
@@ -339,34 +373,64 @@ export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalo
       keptModel = doc.model;
     }
   }
+  let externalDir = null;
+  if (externalDirPrompt) {
+    // Appended last: OpenCode uses the last matching rule, so ours outranks a broad allow.
+    if (canAddExternalDirRule(doc)) doc.permissions = [...(doc.permissions ?? []), { ...EXTERNAL_DIR_RULE }];
+    externalDir = hasExternalDirRule(doc) ? "set" : "kept";
+  }
   writeJsonDoc(path, doc);
-  return { path, existed, otherProviders, defaultModel, keptModel };
+  return { path, existed, otherProviders, defaultModel, keptModel, externalDirPrompt: externalDir };
 }
 
 // Registration has to be re-assertable: users who installed before the path fix,
 // or who wiped their OpenCode config, would otherwise never be repaired.
-export function ensureOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel } = {}) {
-  const { path, registered, stale } = opencodeProviderStatus(baseURL, { proxyPort, catalog, setDefaultModel });
+export function ensureOpencodeProvider(baseURL, opts = {}) {
+  const { path, registered, stale } = opencodeProviderStatus(baseURL, opts);
   if (registered && !stale) return { path, changed: false };
-  return { ...saveOpencodeProvider(baseURL, { proxyPort, catalog, setDefaultModel }), changed: true };
+  return { ...saveOpencodeProvider(baseURL, opts), changed: true };
 }
 
 // Remove both Haven provider entries from the global OpenCode config on logout.
 // A managed default model goes with them — left behind it would point OpenCode
-// at a provider that no longer exists. A third-party default stays.
+// at a provider that no longer exists. A third-party default stays. Our
+// outside-directory rule goes too, so logout restores OpenCode's own behavior.
 export function removeOpencodeProvider() {
   const path = opencodeConfigPath();
   const { doc, existed } = readJsonDoc(path);
   if (!existed) return { path, removed: false };
   const present = MANAGED_IDS.filter((id) => doc.provider?.[id]);
   const ownsModel = isManagedModel(doc.model);
-  if (!present.length && !ownsModel) return { path, removed: false };
+  if (!present.length && !ownsModel && !hasExternalDirRule(doc)) return { path, removed: false };
   assertWritable(path);
   for (const id of present) delete doc.provider[id];
   if (present.length && !Object.keys(doc.provider).length) delete doc.provider;
   if (ownsModel) delete doc.model;
+  stripExternalDirRule(doc);
   writeJsonDoc(path, doc);
   return { path, removed: true };
+}
+
+// Drop our outside-directory rule but keep the provider entries (the tray
+// app's toggle turning off, or `login --no-external-dir-prompt`).
+export function removeOpencodeExternalDirPrompt() {
+  const path = opencodeConfigPath();
+  const { doc, existed } = readJsonDoc(path);
+  if (!existed || !hasExternalDirRule(doc)) return { path, removed: false };
+  assertWritable(path);
+  stripExternalDirRule(doc);
+  writeJsonDoc(path, doc);
+  return { path, removed: true };
+}
+
+// Is our outside-directory rule on disk? Drives the tray checkbox.
+export function opencodeExternalDirPromptStatus() {
+  const path = opencodeConfigPath();
+  try {
+    return { path, set: hasExternalDirRule(readJsonDoc(path).doc) };
+  } catch {
+    return { path, set: false };
+  }
 }
 
 // Unset our default model but keep the provider entries (the tray app's

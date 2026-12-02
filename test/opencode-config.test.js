@@ -27,6 +27,8 @@ import {
   removeOpencodeProvider,
   removeOpencodeDefaultModel,
   opencodeDefaultModelStatus,
+  removeOpencodeExternalDirPrompt,
+  opencodeExternalDirPromptStatus,
   opencodeShadowingConfigs,
   pruneLegacyOpencodeConfig,
 } from "../src/config.js";
@@ -489,6 +491,91 @@ describe("default model", () => {
     assert.equal(defaultModelId(MODELS), DEFAULT_MODEL_ID);
     assert.equal(defaultModelId([{ id: "other" }]), "other");
     assert.equal(defaultModelId([]), undefined);
+  });
+});
+
+describe("outside-folder prompt", () => {
+  const opts = { externalDirPrompt: true };
+  const rule = { action: "external_directory", resource: "*", effect: "ask" };
+  const allowAll = { action: "*", resource: "*", effect: "allow" };
+
+  test("save with externalDirPrompt writes the ask rule", () => {
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, opts).externalDirPrompt, "set");
+    assert.deepEqual(read().permissions, [rule]);
+  });
+
+  test("without the option, no permissions key is written", () => {
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL).externalDirPrompt, null);
+    assert.equal("permissions" in read(), false);
+  });
+
+  // OpenCode uses the last matching rule, so ours must come after a broad allow.
+  test("appends after the user's unrelated rules", () => {
+    write({ permissions: [allowAll] });
+    saveOpencodeProvider(DEFAULT_BASE_URL, opts);
+    assert.deepEqual(read().permissions, [allowAll, rule]);
+  });
+
+  test("never adds next to the user's own external_directory rule", () => {
+    const own = { action: "external_directory", resource: "~/reference/*", effect: "allow" };
+    write({ permissions: [own] });
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, opts).externalDirPrompt, "kept");
+    assert.deepEqual(read().permissions, [own]);
+  });
+
+  test("leaves a legacy permission object or a malformed permissions value alone", () => {
+    write({ permission: { external_directory: "allow" } });
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, opts).externalDirPrompt, "kept");
+    assert.equal("permissions" in read(), false);
+
+    write({ permissions: "allow" });
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, opts).externalDirPrompt, "kept");
+    assert.equal(read().permissions, "allow");
+  });
+
+  // Same rewrite-loop guard as the default model: status must mirror the write.
+  test("ensure converges, both when the rule is added and when the user's stays", () => {
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, true);
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, false);
+    assert.deepEqual(read().permissions, [rule]);
+
+    write({ permissions: "allow" });
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, true);
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, false);
+  });
+
+  test("a missing rule is stale with the option on, not stale with it off", () => {
+    saveOpencodeProvider(DEFAULT_BASE_URL); // providers only
+    assert.equal(opencodeProviderStatus(DEFAULT_BASE_URL, opts).stale, true);
+    assert.equal(opencodeProviderStatus(DEFAULT_BASE_URL).stale, false);
+  });
+
+  test("removeOpencodeProvider strips our rule, keeps the user's rules", () => {
+    write({ permissions: [allowAll] });
+    saveOpencodeProvider(DEFAULT_BASE_URL, opts);
+    assert.equal(removeOpencodeProvider().removed, true);
+    assert.deepEqual(read().permissions, [allowAll]);
+
+    write({ permissions: [rule] }); // only the rule is ours, no providers
+    assert.equal(removeOpencodeProvider().removed, true);
+    assert.equal("permissions" in read(), false);
+  });
+
+  test("removeOpencodeExternalDirPrompt removes only our rule", () => {
+    saveOpencodeProvider(DEFAULT_BASE_URL, opts);
+    assert.equal(removeOpencodeExternalDirPrompt().removed, true);
+    const doc = read();
+    assert.equal("permissions" in doc, false);
+    assert.ok(doc.provider.haven, "provider entries must survive");
+    assert.equal(removeOpencodeExternalDirPrompt().removed, false); // already gone
+  });
+
+  test("opencodeExternalDirPromptStatus reflects the rule on disk", () => {
+    assert.equal(opencodeExternalDirPromptStatus().set, false); // no file
+    saveOpencodeProvider(DEFAULT_BASE_URL, opts);
+    assert.equal(opencodeExternalDirPromptStatus().set, true);
+    write({ permissions: [{ ...rule, effect: "deny" }] });
+    assert.equal(opencodeExternalDirPromptStatus().set, false); // not our exact rule
   });
 });
 
