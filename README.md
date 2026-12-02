@@ -164,11 +164,13 @@ keeps the enclave attestation warm across sessions, so the first prompt is fast;
       "npm": "github:jan3dev/haven-proxy#semver:0.x",
       "name": "Haven",
       "models": {
-        "gpt-oss-120b": { "name": "GPT-OSS 120B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 0.18, "output": 0.72 } },
-        "gpt-oss-safeguard-120b": { "name": "GPT-OSS Safeguard 120B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 0.18, "output": 0.72 } },
-        "glm-5-2": { "name": "GLM-5.2 (Haven)", "limit": { "context": 200000, "output": 65536 }, "cost": { "input": 1.80, "output": 6.30 } },
-        "gemma4-31b": { "name": "Gemma 4 31B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 0.48, "output": 1.20 } },
-        "llama3-3-70b": { "name": "Llama 3.3 70B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 2.10, "output": 3.30 } }
+        "gpt-oss-120b": { "name": "GPT-OSS 120B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 0.16, "output": 0.63 } },
+        "gpt-oss-safeguard-120b": { "name": "GPT-OSS Safeguard 120B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 0.16, "output": 0.63 } },
+        "kimi-k3-1-pro": { "name": "Kimi K3.1 Pro (Haven)", "limit": { "context": 262144, "output": 65536 }, "cost": { "input": 4.20, "output": 21.00 } },
+        "glm-5-3": { "name": "GLM-5.3 (Haven)", "limit": { "context": 1048576, "output": 65536 }, "cost": { "input": 1.89, "output": 6.04 } },
+        "gemma4-31b": { "name": "Gemma 4 31B (Haven)", "limit": { "context": 262144, "output": 32768 }, "cost": { "input": 0.42, "output": 1.05 } },
+        "llama3-3-70b": { "name": "Llama 3.3 70B (Haven)", "limit": { "context": 131072, "output": 32768 }, "cost": { "input": 1.84, "output": 2.89 } },
+        "deepseek-v4-1-flash": { "name": "DeepSeek V4.1 Flash (Haven)", "limit": { "context": 1048576, "output": 65536 }, "cost": { "input": 0.63, "output": 1.52 } }
       }
     }
   }
@@ -307,7 +309,7 @@ file (`cp .env.example .env`, then edit):
 | `HAVEN_BASE_URL`   | Origin of the Ankara backend serving Haven. Defaults to `https://ankara.aquabtc.com`. Override for staging/local dev. **HTTPS required** — the SDK refuses to fetch the attestation bundle over plaintext.                                                                       |
 | `HAVEN_API_KEY`    | Your `hvn1_…` key. Lives **only** here, never in `opencode.json`.                                                                                                                                                                                                                |
 | `HOST` / `PORT`    | Where the proxy listens. Defaults `127.0.0.1:3301`.                                                                                                                                                                                                                              |
-| `HAVEN_MODELS`     | Comma-separated model ids exposed at `/v1/models`. Overrides the live list from `/pricing/` — set it only to try an id before the backend publishes it, since the proxy then also stops rejecting unknown ids. Ids use `-`, not `.` (e.g. `kimi-k3`, not `kimi-k3.0`). |
+| `HAVEN_MODELS`     | Comma-separated model ids exposed at `/v1/models`. Overrides the live list from `/pricing/` — set it only to try an id before the backend publishes it, since the proxy then also stops rejecting unknown ids. Ids use `-`, not `.` (e.g. `kimi-k3-1-pro`, not `kimi-k3.1-pro`). |
 | `HAVEN_TIMEOUT_MS` | Per-request upstream deadline in ms (default `300000`). A hung enclave call is cut off with HTTP 504 instead of hanging forever. The in-process provider takes the same value as `options.timeoutMs`.                                                                            |
 
 ## Standalone executable (no Node required)

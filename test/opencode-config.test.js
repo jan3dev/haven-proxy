@@ -13,7 +13,6 @@ import {
   MODEL_IDS,
   DEFAULT_BASE_URL,
   DEFAULT_PORT,
-  DEFAULT_COST,
   DEFAULT_LIMIT,
   DEFAULT_MODEL_ID,
   defaultModelId,
@@ -219,7 +218,7 @@ describe("ensureOpencodeProvider", () => {
     const doc = read();
     for (const id of ["haven", "haven-local"]) {
       assert.deepEqual(doc.provider[id].models[MODEL_IDS[0]].cost, { input: 1.25, output: 5.25 });
-      assert.deepEqual(doc.provider[id].models[MODEL_IDS[1]].cost, DEFAULT_COST);
+      assert.deepEqual(doc.provider[id].models[MODEL_IDS[1]].cost, MODELS[1].cost);
     }
     // Same catalog again → nothing to do.
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog }).changed, false);
@@ -232,7 +231,7 @@ describe("ensureOpencodeProvider", () => {
     write(doc);
 
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog: catalogOf() }).changed, true);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, DEFAULT_COST);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
   });
 
   test("the fetched catalog decides the model list, not the built-in one", () => {
@@ -277,7 +276,7 @@ describe("ensureOpencodeProvider", () => {
     write(doc);
 
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL).changed, true);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, DEFAULT_COST);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
   });
 
   test("scrubs a plaintext key left by an older version", () => {
