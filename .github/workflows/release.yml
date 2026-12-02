@@ -37,12 +37,25 @@ jobs:
             artifact: haven-proxy-linux-x64
             built: dist/haven-proxy
     runs-on: ${{ matrix.os }}
+    env:
+      # Secrets are not readable in `if:`. Forks and runs without them build unsigned.
+      HAS_MAC_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2 # SEA embeds this Node; bump on each Node security release
+
+      - name: Set up macOS signing
+        if: runner.os == 'macOS' && env.HAS_MAC_SIGNING == 'true'
+        uses: ./.github/actions/macos-signing
+        with:
+          cert-p12-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          cert-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer: ${{ secrets.APPLE_API_ISSUER }}
 
       - run: npm ci
 
@@ -80,6 +93,22 @@ jobs:
           ./${{ matrix.built }} stop
           cat ~/.haven-proxy/proxy.log
 
+      # After the smoke tests: they prove the binary runs under hardened runtime
+      # with the entitlements it was signed with. A bare executable cannot hold a
+      # stapled ticket, so Gatekeeper fetches this one online on first run.
+      - name: Notarize (macOS)
+        if: env.MACOS_SIGN_IDENTITY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          codesign --verify --strict --verbose=2 ${{ matrix.built }}
+          ditto -c -k ${{ matrix.built }} "$RUNNER_TEMP/haven-proxy.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/haven-proxy.zip" \
+            --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" \
+            --wait | tee "$RUNNER_TEMP/notary.log"
+          # Do not rely on the exit code alone for a rejected submission.
+          grep -q "status: Accepted" "$RUNNER_TEMP/notary.log"
+
       - name: Rename artifact
         shell: bash
         run: cp ${{ matrix.built }} ${{ matrix.artifact }}
@@ -100,7 +129,8 @@ jobs:
           gh release create "${{ github.ref_name }}" --generate-notes || true
           gh release upload "${{ github.ref_name }}" "${{ matrix.artifact }}" --clobber
 
-  # Electron tray app (app/): unsigned prototype installers per OS.
+  # Electron tray app (app/): installers per OS. macOS is signed and notarized
+  # when the signing secrets exist; Windows and Linux are unsigned.
   app:
     strategy:
       fail-fast: false
@@ -116,12 +146,24 @@ jobs:
             build: --linux
             glob: app/dist/HavenProxy-*.AppImage
     runs-on: ${{ matrix.os }}
+    env:
+      HAS_MAC_SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
           node-version: 24.22.2 # SEA embeds this Node; bump on each Node security release
+
+      - name: Set up macOS signing
+        if: runner.os == 'macOS' && env.HAS_MAC_SIGNING == 'true'
+        uses: ./.github/actions/macos-signing
+        with:
+          cert-p12-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          cert-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+          api-key-p8: ${{ secrets.APPLE_API_KEY_P8 }}
+          api-key-id: ${{ secrets.APPLE_API_KEY_ID }}
+          api-issuer: ${{ secrets.APPLE_API_ISSUER }}
 
       # Root deps first: app/node_modules/haven-proxy is a file:.. symlink whose
       # imports (the SecureClient SDK, @ai-sdk/*) resolve through the repo root's
@@ -139,11 +181,24 @@ jobs:
 
       # Not electron-builder directly: `dist` esbuilds app/ into app/.bundle first,
       # and that's the directory electron-builder packages.
-      - run: npm run dist -- ${{ matrix.build }}
+      # With an identity, electron-builder signs with hardened runtime, then
+      # notarizes and staples the .app (it reads the APPLE_API_* variables).
+      # forceCodeSigning turns a silent unsigned fallback into a failed build.
+      - run: npm run dist -- ${{ matrix.build }} ${{ env.MACOS_SIGN_IDENTITY != '' && '-c.mac.forceCodeSigning=true' || '' }}
         working-directory: app
         env:
-          # No signing certs in CI — prevent electron-builder from trying.
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # Without an identity, prevent electron-builder from searching for one.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.MACOS_SIGN_IDENTITY != '' && 'true' || 'false' }}
+
+      - name: Verify signature and notarization (macOS)
+        if: env.MACOS_SIGN_IDENTITY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(ls -d app/dist/mac*/"Haven Proxy.app" | head -1)
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
 
       - name: Check no .env leaked into the package
         shell: bash

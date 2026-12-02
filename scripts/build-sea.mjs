@@ -91,8 +91,14 @@ await inject(exePath, "NODE_SEA_BLOB", readFileSync(blobPath), {
 });
 
 if (process.platform === "darwin") {
-  // Apple Silicon refuses to run unsigned binaries — ad-hoc sign.
-  execFileSync("codesign", ["--sign", "-", exePath], { stdio: "inherit" });
+  // Apple Silicon refuses to run unsigned binaries. Release CI sets the Developer ID
+  // identity; local builds fall back to an ad-hoc signature.
+  const identity = process.env.MACOS_SIGN_IDENTITY;
+  const signArgs = identity
+    ? // Notarization rejects binaries without hardened runtime and a secure timestamp.
+      ["--sign", identity, "--options", "runtime", "--timestamp", "--entitlements", join(root, "scripts", "sea-entitlements.plist")]
+    : ["--sign", "-"];
+  execFileSync("codesign", [...signArgs, exePath], { stdio: "inherit" });
 }
 if (process.platform !== "win32") chmodSync(exePath, 0o755);
 
