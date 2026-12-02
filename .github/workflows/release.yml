@@ -170,3 +170,48 @@ jobs:
         run: |
           gh release create "${{ github.ref_name }}" --generate-notes || true
           gh release upload "${{ github.ref_name }}" ${{ matrix.glob }} --clobber
+
+  # One checksum file for every release asset, signed with the JAN3 release key
+  # when it exists. Linux has no OS-level trust check, so this is how users
+  # confirm a download is ours. Hashes the published assets, not the build
+  # outputs, so it covers exactly the files users download.
+  checksums:
+    needs: [build, app]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Secrets are not readable in `if:`. Without the key, the file ships unsigned.
+      HAS_GPG_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY != '' }}
+    steps:
+      - name: Download release assets
+        run: |
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --dir assets
+          # A re-run must not hash the previous run's checksum files.
+          rm -f assets/SHA256SUMS assets/SHA256SUMS.asc
+
+      - name: Write SHA256SUMS
+        run: |
+          (cd assets && sha256sum -- *) > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Sign SHA256SUMS
+        if: env.HAS_GPG_KEY == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$(mktemp -d)"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          # Passphrase on stdin: a command-line argument shows in the process list.
+          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
+          gpg --verify SHA256SUMS.asc SHA256SUMS
+          rm -rf "$GNUPGHOME"
+
+      - name: Attach to GitHub Release
+        run: |
+          FILES=SHA256SUMS
+          if [ -f SHA256SUMS.asc ]; then FILES="$FILES SHA256SUMS.asc"; fi
+          gh release upload "${{ github.ref_name }}" $FILES --repo "${{ github.repository }}" --clobber
