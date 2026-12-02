@@ -105,12 +105,12 @@ describe("resolveCatalog", () => {
 
   test("partial metadata falls back per field, not per entry", async () => {
     const { models } = await withFetch(
-      async () => jsonResponse([{ ...priced("kimi-k3", "Kimi K3"), context_length: 262144 }]),
+      async () => jsonResponse([{ ...priced("kimi-k3-1-pro", "Kimi K3.1 Pro"), context_length: 300000 }]),
       () => resolveCatalog(ROOT, { now: NOW }),
     );
 
-    // Backend context + built-in output (kimi-k3's built-in entry says 65536).
-    assert.deepEqual(models[0].limit, { context: 262144, output: 65536 });
+    // Backend context + built-in output (kimi-k3-1-pro's built-in entry says 65536).
+    assert.deepEqual(models[0].limit, { context: 300000, output: 65536 });
   });
 
   test("retiring lists deprecated and soon-sunsetting models, not far-future ones", async () => {
@@ -149,15 +149,15 @@ describe("resolveCatalog", () => {
   // backend shape), the merged entry is exactly what the pre-metadata proxy
   // produced — no new keys, not even empty ones.
   test("a metadata-free row merges identically to before for an unannotated model", async () => {
-    const builtin = MODELS.find((m) => !m.capabilities); // gemma4-31b today
-    const bare = builtin.name.replace(" (Haven)", "");
+    // Every built-in entry states capabilities now, so an id outside the list is
+    // the one case nobody annotates — it must still get no new keys.
     const { models } = await withFetch(
-      async () => jsonResponse([priced(builtin.id, bare)]),
+      async () => jsonResponse([priced("new-model", "New Model")]),
       () => resolveCatalog(ROOT, { now: NOW }),
     );
 
     assert.deepEqual(models, [
-      { id: builtin.id, name: builtin.name, limit: builtin.limit, cost: { input: 1.5, output: 5.25 } },
+      { id: "new-model", name: "New Model (Haven)", limit: DEFAULT_LIMIT, cost: { input: 1.5, output: 5.25 } },
     ]);
   });
 

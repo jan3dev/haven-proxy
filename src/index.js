@@ -17,7 +17,7 @@ import { parseArgs } from "node:util";
 try { process.loadEnvFile(); } catch (e) { if (e?.code !== "ENOENT") throw e; }
 import { DEFAULT_TIMEOUT_MS, validateKey } from "./relay.js";
 import { resolveCatalog } from "./catalog.js";
-import { loadConfig, saveConfig, deleteConfig, requireAuth, redactKey, normalizeBaseURL, promptApiKey, DEFAULT_BASE_URL, opencodeConfigPath, saveOpencodeProvider, removeOpencodeProvider, opencodeShadowingConfigs, pruneLegacyOpencodeConfig } from "./config.js";
+import { loadConfig, saveConfig, deleteConfig, requireAuth, redactKey, normalizeBaseURL, promptApiKey, DEFAULT_BASE_URL, opencodeConfigPath, saveOpencodeProvider, removeOpencodeProvider, removeOpencodeExternalDirPrompt, opencodeShadowingConfigs, pruneLegacyOpencodeConfig } from "./config.js";
 import { startDaemon, stopDaemon, statusDaemon, startupCommand } from "./daemon.js";
 import { createProxyServer, DEFAULT_PORT } from "./server.js";
 import { DEFAULT_MODEL_ID } from "./defaults.js";
@@ -70,6 +70,11 @@ Options (login):
                                   (the local proxy keeps the attestation warm). A default
                                   you set by hand to another provider is never overwritten.
       --default-model             Re-enable that after a --no-default-model
+      --no-external-dir-prompt    Don't add the OpenCode rule that asks before a session
+                                  reads or changes files outside the folder it runs in.
+                                  The rule applies to all OpenCode providers. Your own
+                                  external_directory rules are never overwritten.
+      --external-dir-prompt       Re-enable that after a --no-external-dir-prompt
 
 Global:
   -h, --help                      Show this help and exit
@@ -106,14 +111,18 @@ if (subcommand === "login") {
       // parseArgs has no automatic --no- negation, so both directions are explicit.
       "default-model":    { type: "boolean" },
       "no-default-model": { type: "boolean" },
+      "external-dir-prompt":    { type: "boolean" },
+      "no-external-dir-prompt": { type: "boolean" },
       "help":     { type: "boolean", short: "h" },
     },
     strict: true,
   });
-  if (values["default-model"] && values["no-default-model"]) {
-    console.error("[haven-proxy] --default-model and --no-default-model contradict each other.");
-    process.exitCode = 1;
-    return;
+  for (const flag of ["default-model", "external-dir-prompt"]) {
+    if (values[flag] && values[`no-${flag}`]) {
+      console.error(`[haven-proxy] --${flag} and --no-${flag} contradict each other.`);
+      process.exitCode = 1;
+      return;
+    }
   }
   if (values.help) { console.log(HELP); }
   else {
@@ -161,6 +170,9 @@ if (subcommand === "login") {
         if (values["no-default-model"]) nextCfg.opencodeDefaultModel = false;
         else if (values["default-model"]) nextCfg.opencodeDefaultModel = true;
         const setDefaultModel = nextCfg.opencodeDefaultModel !== false;
+        if (values["no-external-dir-prompt"]) nextCfg.opencodeExternalDirPrompt = false;
+        else if (values["external-dir-prompt"]) nextCfg.opencodeExternalDirPrompt = true;
+        const externalDirPrompt = nextCfg.opencodeExternalDirPrompt !== false;
         const path = saveConfig(nextCfg);
         console.log(`[haven-proxy] Credentials saved to ${path}`);
         const proxyPort = Number(values.port) || DEFAULT_PORT;
@@ -174,11 +186,16 @@ if (subcommand === "login") {
         }
         console.log(`[haven-proxy] Writing Haven providers to ${ocTarget}…`);
         try {
-          const { path: ocPath, existed, otherProviders, defaultModel, keptModel } = saveOpencodeProvider(baseURL, {
+          const { path: ocPath, existed, otherProviders, defaultModel, keptModel, externalDirPrompt: externalDir } = saveOpencodeProvider(baseURL, {
             proxyPort,
             catalog: catalog.source === "builtin" ? undefined : catalog.models,
             setDefaultModel,
+            externalDirPrompt,
           });
+          // An explicit opt-out also takes back a rule an earlier login wrote.
+          if (values["no-external-dir-prompt"] && removeOpencodeExternalDirPrompt().removed) {
+            console.log("[haven-proxy] Removed the OpenCode rule that asks before access outside the session folder.");
+          }
           const preserved = otherProviders.length
             ? `(preserved: ${otherProviders.join(", ")})`
             : existed ? "(no other providers)" : "(new file)";
@@ -194,6 +211,11 @@ if (subcommand === "login") {
             console.log(`[haven-proxy] Restart OpenCode, then pick "haven-local/${DEFAULT_MODEL_ID}" (or any Haven model).`);
           } else {
             console.log(`[haven-proxy] Restart OpenCode, then pick "haven-local/${DEFAULT_MODEL_ID}" (or any Haven model).`);
+          }
+          if (externalDir === "set") {
+            console.log("[haven-proxy] OpenCode now asks before it reads or changes files outside the session folder, for all providers (opt out with --no-external-dir-prompt).");
+          } else if (externalDir === "kept") {
+            console.log("[haven-proxy] Kept your existing OpenCode external_directory rules.");
           }
           console.log(`[haven-proxy] "haven-local/…" relays through haven-proxy start on port ${proxyPort}; "haven/…" needs no proxy.`);
         } catch (err) {

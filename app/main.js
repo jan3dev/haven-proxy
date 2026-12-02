@@ -20,9 +20,11 @@ import {
   saveOpencodeProvider,
   removeOpencodeProvider,
   removeOpencodeDefaultModel,
+  removeOpencodeExternalDirPrompt,
   ensureOpencodeProvider,
   opencodeProviderStatus,
   opencodeDefaultModelStatus,
+  opencodeExternalDirPromptStatus,
   opencodeShadowingConfigs,
   pruneLegacyOpencodeConfig,
   redactKey,
@@ -136,7 +138,7 @@ function consumeInstallOptions() {
   try {
     const { cfg } = loadConfig();
     const patch = {};
-    for (const key of ["registerOpencode", "opencodeDefaultModel"]) {
+    for (const key of ["registerOpencode", "opencodeDefaultModel", "opencodeExternalDirPrompt"]) {
       if (typeof seed[key] === "boolean" && !(key in cfg)) patch[key] = seed[key];
     }
     if (Object.keys(patch).length) saveConfig({ ...cfg, ...patch });
@@ -146,6 +148,12 @@ function consumeInstallOptions() {
 }
 
 // --- OpenCode registration --------------------------------------------------
+
+// Both extras are on unless the user turned them off (tray, installer or CLI flag).
+const opencodeExtras = (cfg) => ({
+  setDefaultModel: cfg.opencodeDefaultModel !== false,
+  externalDirPrompt: cfg.opencodeExternalDirPrompt !== false,
+});
 
 // Best-effort catalog fetch for the OpenCode registrations, so the model picker
 // lists what the backend actually serves at today's prices. `undefined` on total
@@ -167,10 +175,7 @@ async function syncOpencode() {
   const log = ensureLog();
   const catalog = await fetchCatalogModels(cfg.baseURL);
   try {
-    const { path, changed } = ensureOpencodeProvider(cfg.baseURL, {
-      catalog,
-      setDefaultModel: cfg.opencodeDefaultModel !== false,
-    });
+    const { path, changed } = ensureOpencodeProvider(cfg.baseURL, { catalog, ...opencodeExtras(cfg) });
     if (changed) log.info(`registered Haven providers in ${path}`);
     // cwd is wherever Electron was launched, so only check the global-dir override.
     const [shadow] = opencodeShadowingConfigs(path, { cwd: null });
@@ -188,12 +193,9 @@ async function toggleOpencode(enabled) {
   const catalog = enabled ? await fetchCatalogModels(cfg.baseURL) : undefined;
   try {
     if (enabled) {
-      saveOpencodeProvider(cfg.baseURL, {
-        catalog,
-        setDefaultModel: cfg.opencodeDefaultModel !== false,
-      });
+      saveOpencodeProvider(cfg.baseURL, { catalog, ...opencodeExtras(cfg) });
     } else {
-      removeOpencodeProvider(); // also strips a default model we own
+      removeOpencodeProvider(); // also strips a default model and outside-folder rule we own
     }
     // Persist only after the write succeeded, so flag and on-disk state converge.
     saveConfig({ ...cfg, registerOpencode: enabled });
@@ -216,6 +218,7 @@ async function toggleDefaultModel(enabled) {
     if (enabled) {
       ({ keptModel } = saveOpencodeProvider(cfg.baseURL, {
         catalog: await fetchCatalogModels(cfg.baseURL),
+        ...opencodeExtras(cfg),
         setDefaultModel: true,
       }));
     } else {
@@ -235,6 +238,38 @@ async function toggleDefaultModel(enabled) {
       message: enabled
         ? "Could not set OpenCode's default model."
         : "Could not unset OpenCode's default model.",
+      detail: err.message,
+    });
+  }
+}
+
+async function toggleExternalDirPrompt(enabled) {
+  const { cfg } = loadConfig();
+  try {
+    let result = null;
+    if (enabled) {
+      ({ externalDirPrompt: result } = saveOpencodeProvider(cfg.baseURL, {
+        catalog: await fetchCatalogModels(cfg.baseURL),
+        ...opencodeExtras(cfg),
+        externalDirPrompt: true,
+      }));
+    } else {
+      removeOpencodeExternalDirPrompt();
+    }
+    saveConfig({ ...cfg, opencodeExternalDirPrompt: enabled });
+    if (result === "kept") {
+      dialog.showMessageBox({
+        type: "info",
+        message: "Kept your existing OpenCode external_directory rules.",
+        detail: "Haven only adds its rule when the OpenCode config has no outside-folder rule of its own. Edit opencode.json if you want a different policy.",
+      });
+    }
+  } catch (err) {
+    dialog.showMessageBox({
+      type: "error",
+      message: enabled
+        ? "Could not add the outside-folder rule to the OpenCode config."
+        : "Could not remove the outside-folder rule from the OpenCode config.",
       detail: err.message,
     });
   }
@@ -293,6 +328,14 @@ function buildMenu() {
       click: (item) => toggleDefaultModel(item.checked),
     },
     { label: "Changes OpenCode's default model — faster first prompt", enabled: false },
+    {
+      label: "Ask before OpenCode leaves the session folder",
+      type: "checkbox",
+      checked: opencodeExternalDirPromptStatus().set,
+      enabled: Boolean(cfg.apiKey) && cfg.registerOpencode !== false,
+      click: (item) => toggleExternalDirPrompt(item.checked),
+    },
+    { label: "Applies to all OpenCode providers, not only Haven", enabled: false },
     { label: "haven/… models work without the proxy running", enabled: false },
     ...(opencodeWarning ? [{ label: opencodeWarning, enabled: false }] : []),
     { type: "separator" },
@@ -473,10 +516,7 @@ async function applySettings(cfg, { apiKey, baseURL }, result, { notifyIfStarted
   try {
     // The backend may have changed, so fetch that backend's prices.
     if (cfg.registerOpencode !== false) {
-      ensureOpencodeProvider(baseURL, {
-        catalog: await fetchCatalogModels(baseURL),
-        setDefaultModel: cfg.opencodeDefaultModel !== false,
-      });
+      ensureOpencodeProvider(baseURL, { catalog: await fetchCatalogModels(baseURL), ...opencodeExtras(cfg) });
     }
   } catch (err) {
     warning = `Saved, but could not update the OpenCode config: ${err.message}`;

@@ -5,10 +5,6 @@
 export const DEFAULT_BASE_URL = "https://ankara.aquabtc.com";
 export const DEFAULT_PORT = 3301;
 
-// All Haven models share one price today, in USD per 1M tokens. Inline a
-// literal on a MODELS entry if pricing ever diverges.
-export const DEFAULT_COST = { input: 1.8, output: 6.3 };
-
 // Context/output ceiling for a model the backend serves but this list doesn't
 // describe — a conservative floor, since guessing high truncates real requests.
 export const DEFAULT_LIMIT = { context: 131072, output: 32768 };
@@ -19,13 +15,15 @@ export const DEFAULT_LIMIT = { context: 131072, output: 32768 };
 // and it fills any field the endpoint doesn't publish yet. An entry here is not
 // proof a model still exists — models get retired upstream. Capability fields
 // are optional and only stated where known; the backend's values outrank them.
+// Costs are USD per 1M tokens, as the backend's pricing endpoint published them on 2026-12-02.
 export const MODELS = [
-  { id: "gpt-oss-120b", name: "GPT-OSS 120B (Haven)", limit: { context: 131072, output: 32768 }, cost: DEFAULT_COST, capabilities: { tool_call: true, reasoning: true } },
-  { id: "gpt-oss-safeguard-120b", name: "GPT-OSS Safeguard 120B (Haven)", limit: { context: 131072, output: 32768 }, cost: DEFAULT_COST, capabilities: { tool_call: true, reasoning: true } },
-  { id: "kimi-k3",      name: "Kimi K3 (Haven)",      limit: { context: 200000, output: 65536 }, cost: DEFAULT_COST, capabilities: { tool_call: true } },
-  { id: "glm-5-2",      name: "GLM-5.2 (Haven)",      limit: { context: 200000, output: 65536 }, cost: DEFAULT_COST, capabilities: { tool_call: true } },
-  { id: "gemma4-31b",   name: "Gemma 4 31B (Haven)",  limit: { context: 131072, output: 32768 }, cost: DEFAULT_COST },
-  { id: "llama3-3-70b", name: "Llama 3.3 70B (Haven)", limit: { context: 131072, output: 32768 }, cost: DEFAULT_COST, capabilities: { tool_call: true } },
+  { id: "gpt-oss-120b", name: "GPT-OSS 120B (Haven)", limit: { context: 131072, output: 32768 }, cost: { input: 0.16, output: 0.63 }, capabilities: { tool_call: true, reasoning: true } },
+  { id: "gpt-oss-safeguard-120b", name: "GPT-OSS Safeguard 120B (Haven)", limit: { context: 131072, output: 32768 }, cost: { input: 0.16, output: 0.63 }, capabilities: { tool_call: true, reasoning: true } },
+  { id: "kimi-k3-1-pro", name: "Kimi K3.1 Pro (Haven)", limit: { context: 262144, output: 65536 }, cost: { input: 4.2, output: 21 }, capabilities: { tool_call: true, reasoning: true } },
+  { id: "glm-5-3",      name: "GLM-5.3 (Haven)",      limit: { context: 1048576, output: 65536 }, cost: { input: 1.89, output: 6.04 }, capabilities: { tool_call: true, reasoning: true } },
+  { id: "gemma4-31b",   name: "Gemma 4 31B (Haven)",  limit: { context: 262144, output: 32768 }, cost: { input: 0.42, output: 1.05 }, capabilities: { tool_call: true, reasoning: true } },
+  { id: "llama3-3-70b", name: "Llama 3.3 70B (Haven)", limit: { context: 131072, output: 32768 }, cost: { input: 1.84, output: 2.89 }, capabilities: { tool_call: true } },
+  { id: "deepseek-v4-1-flash", name: "DeepSeek V4.1 Flash (Haven)", limit: { context: 1048576, output: 65536 }, cost: { input: 0.63, output: 1.52 }, capabilities: { tool_call: true, reasoning: true } },
 ];
 
 export const MODEL_IDS = MODELS.map((m) => m.id);
