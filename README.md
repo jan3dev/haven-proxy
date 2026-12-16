@@ -221,8 +221,8 @@ for the proxy-less path).
 > on the pricing endpoint wins, the built-in values only fill the gaps, and a conservative default
 > limit is the last resort. So a new model — or a corrected context window — arrives on the next
 > `login`/restart without editing this file. `cost` is USD per 1M tokens and drives OpenCode's
-> session cost display. Where the backend publishes a cached prompt rate, it is written as
-> `cost.cache_read`, so OpenCode prices the cached part of a prompt at that rate. The display
+> session cost display. `cost.cache_read` is the rate for the cached part of a prompt:
+> the cached prompt rate where the backend publishes one, and the input rate for a model without one. The display
 > stays an estimate; your Haven usage record is the actual charge.
 
 

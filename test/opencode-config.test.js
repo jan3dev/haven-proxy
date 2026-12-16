@@ -41,6 +41,10 @@ const ids = () => [...MODEL_IDS].sort().join();
 const catalogOf = (costs = {}) =>
   MODELS.map((m) => ({ ...m, cost: costs[m.id] ?? m.cost }));
 
+// The cost block as it lands in opencode.json: without a cached rate, cached
+// prompt tokens are priced as input.
+const written = (cost) => ({ ...cost, cache_read: cost.cache_read ?? cost.input });
+
 let dir;
 let saved;
 
@@ -219,14 +223,14 @@ describe("ensureOpencodeProvider", () => {
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog }).changed, true);
     const doc = read();
     for (const id of ["haven", "haven-local"]) {
-      assert.deepEqual(doc.provider[id].models[MODEL_IDS[0]].cost, { input: 1.25, output: 5.25 });
-      assert.deepEqual(doc.provider[id].models[MODEL_IDS[1]].cost, MODELS[1].cost);
+      assert.deepEqual(doc.provider[id].models[MODEL_IDS[0]].cost, written({ input: 1.25, output: 5.25 }));
+      assert.deepEqual(doc.provider[id].models[MODEL_IDS[1]].cost, written(MODELS[1].cost));
     }
     // Same catalog again → nothing to do.
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog }).changed, false);
   });
 
-  test("a cached prompt rate is written, survives an offline refresh, and goes when the backend drops it", () => {
+  test("a cached prompt rate is written, survives an offline refresh, and falls back to the input rate when the backend drops it", () => {
     const cost = { ...MODELS[0].cost, cache_read: 0.42 };
     const catalog = catalogOf({ [MODEL_IDS[0]]: cost });
     saveOpencodeProvider(DEFAULT_BASE_URL);
@@ -241,7 +245,7 @@ describe("ensureOpencodeProvider", () => {
     assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, cost);
 
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog: catalogOf() }).changed, true);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, written(MODELS[0].cost));
   });
 
   test("a fetched price repairs a hand-edited cost", () => {
@@ -251,7 +255,7 @@ describe("ensureOpencodeProvider", () => {
     write(doc);
 
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog: catalogOf() }).changed, true);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, written(MODELS[0].cost));
   });
 
   test("the fetched catalog decides the model list, not the built-in one", () => {
@@ -268,7 +272,7 @@ describe("ensureOpencodeProvider", () => {
     assert.deepEqual(models["newcomer-9b"], {
       name: "Newcomer 9B (Haven)",
       limit: DEFAULT_LIMIT,
-      cost: { input: 2, output: 6 },
+      cost: { input: 2, output: 6, cache_read: 2 },
     });
   });
 
@@ -279,14 +283,14 @@ describe("ensureOpencodeProvider", () => {
 
     // Offline refresh (no costs): the previously fetched price must not regress.
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL).changed, false);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, costs[MODEL_IDS[0]]);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, written(costs[MODEL_IDS[0]]));
 
     // A missing entry still gets repaired, and the price still survives the rewrite.
     const doc = read();
     delete doc.provider["haven-local"];
     write(doc);
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL).changed, true);
-    assert.deepEqual(read().provider["haven-local"].models[MODEL_IDS[0]].cost, costs[MODEL_IDS[0]]);
+    assert.deepEqual(read().provider["haven-local"].models[MODEL_IDS[0]].cost, written(costs[MODEL_IDS[0]]));
   });
 
   test("an invalid on-disk cost falls back to the catalog default", () => {
@@ -296,7 +300,7 @@ describe("ensureOpencodeProvider", () => {
     write(doc);
 
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL).changed, true);
-    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, written(MODELS[0].cost));
   });
 
   test("scrubs a plaintext key left by an older version", () => {
@@ -338,7 +342,7 @@ describe("ensureOpencodeProvider", () => {
     assert.deepEqual(read().provider.haven.models["kimi-k3"], {
       name: "Kimi K3 (Haven)",
       limit: { context: 200000, output: 65536 },
-      cost: { input: 1.58, output: 5.51 },
+      cost: { input: 1.58, output: 5.51, cache_read: 1.58 },
       tool_call: true,
       attachment: false,
       reasoning: true,

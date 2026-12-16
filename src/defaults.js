@@ -75,7 +75,10 @@ export const opencodeModels = (models = MODELS) =>
       {
         name,
         limit,
-        cost,
+        // The enclave reports cached prompt tokens for every model, and OpenCode
+        // prices them at cache_read or at 0. A model with no cached rate bills
+        // them as plain input, so say so.
+        cost: { ...cost, cache_read: cost.cache_read ?? cost.input },
         ...capabilities,
         ...(modalities && { modalities }),
         ...(status && { status }),
