@@ -115,7 +115,7 @@ describe("saveOpencodeProvider", () => {
     assert.equal(doc.$schema, "https://opencode.ai/config.json");
     assert.equal(doc.provider.haven.npm, HAVEN_NPM_SPEC);
     // Literal check too, so a typo in the shared constant can't self-validate.
-    assert.match(doc.provider.haven.npm, /^github:jan3dev\/haven-proxy#semver:0\.x$/);
+    assert.match(doc.provider.haven.npm, /^github:jan3dev\/haven-proxy#semver:\*$/);
     assert.equal(doc.provider.haven.name, "Haven");
     assert.equal(doc.provider["haven-local"].npm, "@ai-sdk/openai-compatible");
     assert.equal(

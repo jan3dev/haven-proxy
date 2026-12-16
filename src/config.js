@@ -153,9 +153,10 @@ const desiredDefaultModel = (models) => {
   const id = defaultModelId(models);
   return id ? `haven-local/${id}` : null;
 };
-// #semver: resolves against release tags, so users always install the latest
-// 0.x release instead of whatever is on main. Bump the range at 1.0.
-export const HAVEN_NPM_SPEC = "github:jan3dev/haven-proxy#semver:0.x";
+// #semver: resolves against release tags, so users install the latest release
+// instead of whatever is on main. `*` has no upper bound on purpose: a new
+// major reaches every user with no range bump, so a breaking release needs care.
+export const HAVEN_NPM_SPEC = "github:jan3dev/haven-proxy#semver:*";
 
 // OpenCode resolves its global config through XDG paths rooted at $HOME on EVERY
 // platform — there is no %APPDATA% branch, which is why the Windows path this used
