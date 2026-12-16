@@ -109,7 +109,7 @@
 
       function describeResult(result) {
         if (result.warning) return result.warning;
-        if (result.balance !== null) return `Balance $${result.balance.toFixed(2)}. Proxy is running.`;
+        if (result.balance !== null) return `Balance: ${result.balance}. Proxy is running.`;
         if (result.emptyBalance) return "Key valid (balance $0.00 — top up before sending requests).";
         return "Saved. Proxy is running.";
       }

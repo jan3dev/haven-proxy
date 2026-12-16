@@ -9,7 +9,7 @@
 import http from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createSecureRelay, sseLinesFor, USAGE_HEADER, DEFAULT_TIMEOUT_MS } from "./relay.js";
+import { createSecureRelay, formatBalance, sseLinesFor, USAGE_HEADER, DEFAULT_TIMEOUT_MS } from "./relay.js";
 import { DEFAULT_BASE_URL, DEFAULT_PORT, MODEL_IDS } from "./defaults.js";
 import { resolveCatalog, CATALOG_TTL_MS, CATALOG_RETRY_MS } from "./catalog.js";
 
@@ -232,7 +232,7 @@ export function createProxyServer({
     }
     const kv = await relay.validate();
     if (kv.ok) {
-      log.info(`[haven-proxy] Haven key valid — balance: $${kv.balance.toFixed(2)} ✓`);
+      log.info(`[haven-proxy] Haven key valid — balance: ${formatBalance(kv)} ✓`);
     } else if (kv.reason === "invalid_key") {
       log.error(
         "[haven-proxy] Haven key is INVALID — check your --api-key / HAVEN_API_KEY (requests will fail with 401).",

@@ -14,7 +14,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, r
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { configPath, loadConfig, redactKey } from "./config.js";
-import { validateKey } from "./relay.js";
+import { validateKey, formatBalance } from "./relay.js";
 
 const MAX_LOG_BYTES = 5 * 1024 * 1024; // rotate to proxy.log.old above this
 
@@ -184,7 +184,7 @@ export async function statusDaemon() {
   const havenApiRoot = `${cfg.baseURL.replace(/\/+$/, "")}/api/v1/haven`;
   const result = await validateKey(havenApiRoot, cfg.apiKey);
   if (result.ok) {
-    console.log(`[haven-proxy] balance:  $${result.balance.toFixed(2)} ✓`);
+    console.log(`[haven-proxy] balance:  ${formatBalance(result)} ✓`);
   } else if (result.reason === "invalid_key") {
     console.log("[haven-proxy] balance:  key is INVALID (401)");
   } else if (result.reason === "empty_balance") {

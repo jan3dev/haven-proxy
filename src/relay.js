@@ -232,6 +232,7 @@ export function classifyHavenError(status, payload = {}) {
 // can distinguish "invalid key" from "empty balance" from "network unreachable".
 // Returns one of:
 //   { ok: true,  balance: number }           — key valid, balance in USD
+//   { ok: true,  balance: null, uncapped }   — key valid, no balance published
 //   { ok: false, reason: "invalid_key" }     — 401 from Haven
 //   { ok: false, reason: "empty_balance" }   — key valid but balance ≤ 0
 //   { ok: false, reason: "unreachable" }     — network error or unexpected status
@@ -244,12 +245,23 @@ export async function validateKey(havenApiRoot, apiKey) {
     if (res.status === 401) return { ok: false, reason: "invalid_key" };
     if (!res.ok) return { ok: false, reason: "unreachable" };
     const data = await res.json();
+    // Child keys carry a monthly cap instead of a balance; a null cap means no limit.
+    if (data.usd_balance == null) {
+      const uncapped = Boolean(data.child_key) && data.child_key.monthly_cap == null;
+      return { ok: true, balance: null, uncapped };
+    }
     const balance = Number(data.usd_balance);
     if (balance <= 0) return { ok: false, reason: "empty_balance", balance };
     return { ok: true, balance };
   } catch {
     return { ok: false, reason: "unreachable" };
   }
+}
+
+// Display text for an ok validateKey() result.
+export function formatBalance({ balance, uncapped }) {
+  if (Number.isFinite(balance)) return `$${balance.toFixed(2)}`;
+  return uncapped ? "no limit" : "unknown";
 }
 
 // Optional metadata the backend may publish per model. Field names mirror the

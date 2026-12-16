@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 // (which passes --env-file=.env explicitly). On Windows there is no shell-level
 // equivalent, so without this the binary silently starts with no key.
 try { process.loadEnvFile(); } catch (e) { if (e?.code !== "ENOENT") throw e; }
-import { DEFAULT_TIMEOUT_MS, validateKey } from "./relay.js";
+import { DEFAULT_TIMEOUT_MS, validateKey, formatBalance } from "./relay.js";
 import { resolveCatalog } from "./catalog.js";
 import { loadConfig, saveConfig, deleteConfig, requireAuth, redactKey, normalizeBaseURL, promptApiKey, DEFAULT_BASE_URL, opencodeConfigPath, saveOpencodeProvider, removeOpencodeProvider, removeOpencodeExternalDirPrompt, opencodeShadowingConfigs, pruneLegacyOpencodeConfig } from "./config.js";
 import { startDaemon, stopDaemon, statusDaemon, startupCommand } from "./daemon.js";
@@ -161,7 +161,7 @@ if (subcommand === "login") {
         } else if (result.reason === "unreachable") {
           console.warn("\n[haven-proxy] Could not reach Haven to verify the key — saving anyway.");
         } else if (result.ok) {
-          process.stdout.write(`balance $${result.balance.toFixed(2)} ✓\n`);
+          process.stdout.write(`balance ${formatBalance(result)} ✓\n`);
         } else if (result.reason === "empty_balance") {
           process.stdout.write("valid (balance $0.00 — top up before sending requests)\n");
         }
@@ -271,7 +271,7 @@ else if (subcommand === "validate") {
     const result = await validateKey(havenApiRoot, cfg.apiKey);
     let exitCode = 0;
     if (result.ok) {
-      console.log(`[haven-proxy] Balance:  $${result.balance.toFixed(2)} ✓`);
+      console.log(`[haven-proxy] Balance:  ${formatBalance(result)} ✓`);
     } else if (result.reason === "invalid_key") {
       console.error("[haven-proxy] Balance:  key is INVALID (401)");
       exitCode = 1;

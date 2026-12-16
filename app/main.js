@@ -31,7 +31,7 @@ import {
   normalizeBaseURL,
   DEFAULT_BASE_URL,
 } from "haven-proxy/config";
-import { validateKey } from "haven-proxy/relay";
+import { validateKey, formatBalance } from "haven-proxy/relay";
 import { resolveCatalog } from "haven-proxy/catalog";
 import { logPath, windowsLauncherPath } from "haven-proxy/daemon";
 import { trayIcon } from "./tray-icon.js";
@@ -447,7 +447,7 @@ function refreshBalance(force = false) {
   const root = `${(cfg.baseURL || DEFAULT_BASE_URL).replace(/\/+$/, "")}/api/v1/haven`;
   validateKey(root, cfg.apiKey)
     .then((result) => {
-      if (result.ok) balance.text = `Balance: $${result.balance.toFixed(2)}`;
+      if (result.ok) balance.text = `Balance: ${formatBalance(result)}`;
       else if (result.reason === "invalid_key") balance.text = "Balance: key is INVALID";
       else if (result.reason === "empty_balance") balance.text = "Balance: $0.00 — top up";
       else balance.text = "Balance: unreachable";
@@ -533,7 +533,7 @@ async function applySettings(cfg, { apiKey, baseURL }, result, { notifyIfStarted
   return {
     ok: true,
     warning,
-    balance: result.ok ? result.balance : null,
+    balance: result.ok ? formatBalance(result) : null,
     emptyBalance: result.reason === "empty_balance",
   };
 }
