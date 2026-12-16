@@ -270,10 +270,13 @@ function stripExternalDirRule(doc) {
 // consulted — both managed entries are always written together, so they agree.
 function existingCost(doc, id) {
   const cost = doc.provider?.haven?.models?.[id]?.cost;
-  return Number.isFinite(cost?.input) && cost.input >= 0 &&
-    Number.isFinite(cost?.output) && cost.output >= 0
-    ? { input: cost.input, output: cost.output }
-    : null;
+  const valid = (n) => Number.isFinite(n) && n >= 0;
+  if (!valid(cost?.input) || !valid(cost?.output)) return null;
+  return {
+    input: cost.input,
+    output: cost.output,
+    ...(valid(cost.cache_read) && { cache_read: cost.cache_read }),
+  };
 }
 
 // What to register. A catalog from the backend is authoritative — it decides both
@@ -304,6 +307,7 @@ function sameEntry(actual, want) {
         JSON.stringify(a?.limit) === JSON.stringify(m.limit) &&
         a?.cost?.input === m.cost.input &&
         a?.cost?.output === m.cost.output &&
+        a?.cost?.cache_read === m.cost.cache_read &&
         // undefined on both sides compares equal, so an absent field stays absent
         // without counting as stale.
         a?.tool_call === m.tool_call &&

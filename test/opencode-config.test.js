@@ -226,6 +226,24 @@ describe("ensureOpencodeProvider", () => {
     assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog }).changed, false);
   });
 
+  test("a cached prompt rate is written, survives an offline refresh, and goes when the backend drops it", () => {
+    const cost = { ...MODELS[0].cost, cache_read: 0.42 };
+    const catalog = catalogOf({ [MODEL_IDS[0]]: cost });
+    saveOpencodeProvider(DEFAULT_BASE_URL);
+
+    assert.equal(opencodeProviderStatus(DEFAULT_BASE_URL, { catalog }).stale, true);
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog }).changed, true);
+    for (const id of ["haven", "haven-local"]) {
+      assert.deepEqual(read().provider[id].models[MODEL_IDS[0]].cost, cost);
+    }
+
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL).changed, false);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, cost);
+
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { catalog: catalogOf() }).changed, true);
+    assert.deepEqual(read().provider.haven.models[MODEL_IDS[0]].cost, MODELS[0].cost);
+  });
+
   test("a fetched price repairs a hand-edited cost", () => {
     saveOpencodeProvider(DEFAULT_BASE_URL);
     const doc = read();

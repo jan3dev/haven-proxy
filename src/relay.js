@@ -263,7 +263,7 @@ const STATUSES = new Set(["alpha", "beta", "deprecated", "active"]);
 // also the model catalog: the backend lists only what it can actually serve, so
 // an id missing here is one that no longer runs. Decimals arrive as strings, so
 // parse defensively and drop anything malformed. Returns
-//   { ok: true,  models: [{ id, name, cost: { input, output }, ...metadata }] }
+//   { ok: true,  models: [{ id, name, cost: { input, output, cache_read? }, ...metadata }] }
 //   { ok: false, reason: "unreachable" | "bad_response" }
 // where metadata is any of { limit: { context?, output? }, capabilities,
 // modalities, status, sunset_on } the backend published AND we could validate.
@@ -323,10 +323,13 @@ export async function fetchCatalog(havenApiRoot) {
     const input = price(entry.input_cost);
     const output = price(entry.output_cost);
     if (!Number.isFinite(input) || input < 0 || !Number.isFinite(output) || output < 0) continue;
+    // Optional: only models with a prompt cache have a cached rate, and a bad
+    // one must not drop a model that is otherwise priced.
+    const cacheRead = price(entry.cached_input_cost);
     models.push({
       id: entry.id,
       name: typeof entry.name === "string" ? entry.name : "",
-      cost: { input, output },
+      cost: { input, output, ...(Number.isFinite(cacheRead) && cacheRead >= 0 && { cache_read: cacheRead }) },
       ...parseMetadata(entry),
     });
   }

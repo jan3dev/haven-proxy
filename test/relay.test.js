@@ -178,6 +178,25 @@ describe("fetchCatalog", () => {
     });
   });
 
+  test("maps a published cached prompt rate to cost.cache_read", async () => {
+    const result = await withFetch(
+      async () =>
+        jsonResponse([
+          { id: "cached", input_cost: "4.20", cached_input_cost: "0.42", output_cost: "21" },
+          { id: "free-cache", input_cost: "1", cached_input_cost: "0.00", output_cost: "2" },
+          { id: "no-cache", input_cost: "1", cached_input_cost: null, output_cost: "2" },
+          { id: "bad-cache", input_cost: "1", cached_input_cost: "-1", output_cost: "2" }, // model stays
+        ]),
+      () => fetchCatalog(ROOT),
+    );
+    assert.deepEqual(result.models.map((m) => m.cost), [
+      { input: 4.2, output: 21, cache_read: 0.42 },
+      { input: 1, output: 2, cache_read: 0 },
+      { input: 1, output: 2 },
+      { input: 1, output: 2 },
+    ]);
+  });
+
   test("network error and non-2xx → unreachable", async () => {
     const down = await withFetch(
       async () => { throw new TypeError("fetch failed"); },
