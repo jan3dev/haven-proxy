@@ -1,13 +1,12 @@
 // Shared Haven relay core — used by both the HTTP proxy (src/index.js) and the
 // in-process OpenCode provider (src/provider.js).
 //
-// It runs the SecureClient SDK locally to attest the enclave and HPKE-encrypt the
+// It runs the tinfoil SDK locally to attest the enclave and HPKE-encrypt the
 // request body, relays the ciphertext through Haven (which injects the upstream
 // API key and meters tokens without seeing the plaintext), decrypts the reply,
 // and returns a plain result object. Callers turn that into an HTTP response (the
 // proxy) or a Web `Response` for the AI SDK (the provider).
-import { AsyncLocalStorage } from "node:async_hooks";
-import { SecureClient } from "tinfoil";
+import { RouterHTTPClient, attestationRelay, routerAttestationRelay } from "tinfoil";
 
 export const USAGE_HEADER = "X-Tinfoil-Usage-Metrics";
 export const INSUFFICIENT_BALANCE_MSG =
@@ -102,79 +101,12 @@ function guardStream(source, disarm) {
   });
 }
 
-// Process-wide fetch wrapper, consulted through AsyncLocalStorage.
-//
-// Why it exists — two SDK gaps, one hook point:
-//  1. On a non-2xx, Haven's reply carries no EHBP nonce header, so the SDK
-//     throws a generic protocol error from deep in its transport and discards
-//     the real HTTP status and error body.
-//  2. The EHBP transport rebuilds the Request without `init.signal` before the
-//     real network hop, so a caller's abort/timeout signal never reaches the
-//     socket.
-// The SDK calls globalThis.fetch internally and exposes no response hook, so we
-// wrap globalThis.fetch once (lazily, on first relay call) and scope each relay
-// call's { signal, capture } to that call's async context. Because the store
-// follows async causality, every in-flight relay call — concurrent calls on one
-// instance (a well-funded key now runs these in parallel) as much as calls across
-// instances — sees only its own store and can never abort or capture another
-// call's request. Fetches from unrelated code see no store and pass through
-// untouched. A swap-and-restore wrapper could guarantee none of this: nested
-// wrappers see each other's traffic.
-const fetchContext = new AsyncLocalStorage();
-let realFetch = null;
-function ensureFetchWrapper() {
-  if (realFetch) return;
-  realFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    const ctx = fetchContext.getStore();
-    if (!ctx) return realFetch(input, init);
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : (input?.url ?? "");
-    // Attach the abort signal to the chat/completions hop ONLY — never to the
-    // shared attestation/HPKE-keys fetches. The SecureClient SDK dedupes
-    // attestation across concurrent calls on one client (one `ready()` /
-    // `initPromise`); aborting that shared fetch on one call's timeout tears
-    // down init for every other in-flight call (and trips the SDK's
-    // transient-error retry). A hang in
-    // those shared fetches is instead covered by the onAbort backstop in relay().
-    if (ctx.signal && ctx.isHavenUrl(url) && url.includes("/chat/completions")) {
-      init = { ...init, signal: ctx.signal };
-    }
-    const response = await realFetch(input, init);
-    try {
-      // Looser than the abort check on purpose: capture is best-effort
-      // bookkeeping, and the store already scopes it to this relay call.
-      const sameBackend = !ctx.havenHost || url.includes(ctx.havenHost);
-      if (sameBackend && url.includes("/chat/completions") && !response.ok) {
-        let payload = {};
-        try {
-          payload = await response.clone().json();
-        } catch {
-          /* opaque/undecodable error body — status alone still helps */
-        }
-        ctx.captured = {
-          status: response.status,
-          payload,
-          retryAfter: response.headers.get("retry-after"),
-        };
-      }
-    } catch {
-      /* capture is best-effort bookkeeping; never let it break a real request */
-    }
-    return response;
-  };
-}
-
 // Map a Haven error envelope ({error_code, message, details}) at a given HTTP
 // status onto an OpenAI-style error descriptor { status, message, type, code }.
 export function classifyHavenError(status, payload = {}) {
   const detail = payload.message || payload.error_code;
   // Haven relays the enclave's EHBP problem+json verbatim (it's the SDK's
-  // re-attest-and-retry signal, handled inside SecureClient.fetch). Seeing one
+  // re-attest-and-retry signal, handled inside the client's fetch). Seeing one
   // here means that recovery already ran and failed against a fresh key.
   if (typeof payload.type === "string" && payload.type.startsWith("urn:ietf:params:ehbp:error:")) {
     const problem = payload.title || payload.detail;
@@ -404,11 +336,26 @@ export async function fetchCatalog(havenApiRoot) {
   return { ok: true, models };
 }
 
-// Kept for the internal relay fallback path (balance probe on encrypted-relay failure).
-async function fetchBalance(havenApiRoot, apiKey) {
-  const result = await validateKey(havenApiRoot, apiKey);
-  if (!result.ok) return result.reason === "empty_balance" ? (result.balance ?? 0) : null;
-  return result.balance;
+// The SDK seals the body as a stream, which fetch sends chunked with no
+// Content-Length. Haven's backend reads such a body as empty, so send it whole.
+async function sendBuffered(request, init) {
+  return fetch(request.url, {
+    method: request.method,
+    headers: request.headers,
+    body: request.body ? await request.arrayBuffer() : undefined,
+    signal: init?.signal,
+    redirect: init?.redirect,
+  });
+}
+
+// All three kinds of SDK request go through Haven: sealed inference, the enclave's
+// attestation document, and router discovery. The process contacts no other host.
+function createAttestedClient(havenApiRoot) {
+  return RouterHTTPClient.create({
+    transport: { kind: "ehbp", proxyURL: havenApiRoot, fetch: sendBuffered },
+    fetchAttestation: attestationRelay(havenApiRoot),
+    fetchRouterAttestation: routerAttestationRelay(havenApiRoot),
+  });
 }
 
 // Create a Haven relay bound to one origin + API key. `relay(body, { signal })`
@@ -429,69 +376,76 @@ async function fetchBalance(havenApiRoot, apiKey) {
 // Requests run concurrently: Haven now serves parallel inference per profile for
 // a well-funded key, so overlapping tool-calls fan out. A near-empty key (below
 // Haven's ~$2 threshold) is the exception — an overlapping request there gets a
-// 409, surfaced verbatim (see classifyHavenError). Each call's { signal, capture }
-// is isolated by async context (see ensureFetchWrapper), so concurrent calls —
-// same instance or across instances — never touch each other's state.
-export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+// 409, surfaced verbatim (see classifyHavenError).
+// `createClient` exists for tests: it stands in for the attested client.
+export function createSecureRelay({
+  havenApiRoot,
+  apiKey,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  createClient = createAttestedClient,
+}) {
   timeoutMs = Number(timeoutMs); // e.g. opencode.json may hand us a string
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error(
       "[haven-relay] timeoutMs must be a positive number of milliseconds.",
     );
   }
-  const client = new SecureClient({
-    baseURL: `${havenApiRoot}/`,
-    attestationBundleURL: havenApiRoot,
-  });
-
-  const havenHost = (() => {
-    try {
-      return new URL(havenApiRoot).host;
-    } catch {
-      return null;
-    }
-  })();
-
-  // Strict host match — used to decide which fetches get our abort signal
-  // attached. Deliberately stricter than the capture check below: aborting the
-  // wrong request would break it, while merely not capturing one is harmless.
-  const isHavenUrl = (url) => {
-    if (!havenHost) return false;
-    try {
-      return new URL(url).host === havenHost;
-    } catch {
-      return false;
-    }
+  // Created on first use, since attestation needs the network. A failed attempt
+  // is not kept, so the next call tries again.
+  let clientPromise = null;
+  const getClient = () => {
+    clientPromise ??= createClient(havenApiRoot).catch((err) => {
+      clientPromise = null;
+      throw err;
+    });
+    return clientPromise;
   };
 
-  // Run the encrypted chat/completions hop with this call's { signal, capture }
-  // scoped to its async context (see ensureFetchWrapper above). Never rejects —
-  // returns { upstream } or { err, captured }.
-  async function sendWithCapture(upstreamBody, signal) {
-    ensureFetchWrapper();
-    const ctx = { signal, havenHost, isHavenUrl, captured: null };
+  // Run the encrypted chat/completions hop. Never rejects — returns
+  // { upstream, payload } (payload: the parsed error body of a non-2xx) or { err }.
+  async function send(upstreamBody, signal) {
     try {
-      const upstream = await fetchContext.run(ctx, () =>
-        client.fetch("chat/completions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
-          body: JSON.stringify(upstreamBody),
-        }),
-      );
-      return { upstream };
+      const client = await getClient();
+      const upstream = await client.fetch(new URL("chat/completions", client.baseURL), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": apiKey },
+        body: JSON.stringify(upstreamBody),
+        signal,
+      });
+      if (upstream.ok) return { upstream };
+      let payload = {};
+      try {
+        payload = JSON.parse(await upstream.text());
+      } catch {
+        /* opaque/undecodable error body — status alone still helps */
+      }
+      return { upstream, payload };
     } catch (err) {
-      return { err, captured: ctx.captured };
+      return { err };
     }
   }
 
+  // Never rejects: a failed re-attestation surfaces on the retry that follows.
+  const reverify = async () => {
+    try {
+      await (await getClient()).reverify();
+    } catch {
+      /* the retry reports it */
+    }
+  };
+
   // The enclave answers an EHBP request encrypted to a rotated key with a
   // cleartext 422 problem+json (urn:ietf:params:ehbp:error:key-config). The SDK
-  // recovers from that on its own (KeyConfigMismatchError → reset → re-attest →
-  // retry) — but only when it sees that exact response. Haven wraps enclave
-  // failures as HAVEN_UPSTREAM_ERROR with the real status in details.status,
-  // which the SDK reads as a generic error, so a stale key would otherwise wedge
-  // this process until restart. Haven doesn't say which kind of 422 it was, so a
-  // genuine unprocessable-request 422 costs one harmless extra attempt.
+  // recovers from that on its own (re-attest → retry) — but only when it sees
+  // that exact response. A Haven that wraps enclave failures as
+  // HAVEN_UPSTREAM_ERROR with the real status in details.status hides it, so a
+  // stale key would otherwise wedge this process until restart. Haven doesn't
+  // say which kind of 422 it was, so a genuine unprocessable-request 422 costs
+  // one harmless extra attempt.
+  const isWrappedStaleKeyError = (outcome) =>
+    outcome?.payload?.error_code === "HAVEN_UPSTREAM_ERROR" &&
+    outcome.payload.details?.status === 422;
+
   // Ids the backend says it serves, or null while we don't know. Only this side of
   // the relay can check a model at all: the backend never sees one, because the id
   // is inside the body we encrypt to the enclave.
@@ -514,10 +468,6 @@ export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TI
       code: "model_not_found",
     };
   };
-
-  const isWrappedStaleKeyError = (outcome) =>
-    outcome?.captured?.payload?.error_code === "HAVEN_UPSTREAM_ERROR" &&
-    outcome.captured.payload.details?.status === 422;
 
   async function relay(body, { signal } = {}) {
     const wantStream = body.stream === true;
@@ -548,25 +498,24 @@ export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TI
         const effective = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
         // The signal cancels the socket in the common case, but a hang can also
         // live in a fetch the signal can't reach (e.g. an attestation started by
-        // the startup pre-warm, outside this call's context). Race a backstop so
-        // abort/timeout ALWAYS resolves this call; a still-in-flight upstream then
-        // finishes ignored (Haven may answer 409 until it does).
+        // the startup pre-warm). Race a backstop so abort/timeout ALWAYS resolves
+        // this call; a still-in-flight upstream then finishes ignored (Haven may
+        // answer 409 until it does).
         const onAbort = new Promise((resolve) => {
           const done = () =>
             resolve({ err: effective.reason ?? new DOMException("Aborted", "AbortError") });
           if (effective.aborted) return done();
           effective.addEventListener("abort", done, { once: true });
         });
-        let result = await Promise.race([sendWithCapture(body, effective), onAbort]);
+        let result = await Promise.race([send(body, effective), onAbort]);
         if (isWrappedStaleKeyError(result) && !effective.aborted) {
           // Run the SDK's own rotation recovery by hand, once, within the same
-          // deadline: drop the cached attestation and re-encrypt to the current key.
-          client.reset();
-          result = await Promise.race([sendWithCapture(body, effective), onAbort]);
+          // deadline: attest again and re-encrypt to the current key.
+          result = await Promise.race([reverify().then(() => send(body, effective)), onAbort]);
         }
         return result;
       })();
-      const { upstream, err, captured } = outcome;
+      const { upstream, payload, err } = outcome;
 
       if (err && signal?.aborted) return abortedResult();
       if (err && timeoutSignal.aborted) {
@@ -581,27 +530,6 @@ export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TI
         };
       }
       if (err) {
-        if (captured) {
-          const error = classifyHavenError(captured.status, captured.payload);
-          // Haven forwards the enclave's Retry-After on rate limits; keep it on
-          // the descriptor so callers can emit it and clients back off properly.
-          if (captured.retryAfter) error.retryAfter = captured.retryAfter;
-          return { ok: false, error };
-        }
-        // No captured HTTP response (attestation failure, network, undecodable body).
-        // Distinguish the common empty-balance case so the caller gets a clear message.
-        const balance = await fetchBalance(havenApiRoot, apiKey);
-        if (balance !== null && balance <= 0) {
-          return {
-            ok: false,
-            error: {
-              status: 402,
-              message: INSUFFICIENT_BALANCE_MSG,
-              type: "insufficient_quota",
-              code: "insufficient_balance",
-            },
-          };
-        }
         // Deliberately generic: raw SDK error text can carry transport/attestation
         // internals we don't surface to callers.
         return {
@@ -616,13 +544,9 @@ export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TI
       }
 
       if (!upstream.ok) {
-        let payload = {};
-        try {
-          payload = JSON.parse(await upstream.text());
-        } catch {
-          /* opaque/undecryptable body — fall back to status alone */
-        }
         const error = classifyHavenError(upstream.status, payload);
+        // Haven forwards the enclave's Retry-After on rate limits; keep it on
+        // the descriptor so callers can emit it and clients back off properly.
         const retryAfter = upstream.headers.get("retry-after");
         if (retryAfter) error.retryAfter = retryAfter;
         return { ok: false, error };
@@ -676,10 +600,11 @@ export function createSecureRelay({ havenApiRoot, apiKey, timeoutMs = DEFAULT_TI
   }
 
   return {
-    client,
     relay,
     setServableModels,
-    ready: () => client.ready(),
+    ready: async () => {
+      await getClient();
+    },
     validate: () => validateKey(havenApiRoot, apiKey),
   };
 }
