@@ -323,7 +323,7 @@ file (`cp .env.example .env`, then edit):
 
 | Var                | Meaning                                                                                                                                                                                                                                                                          |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HAVEN_BASE_URL`   | Origin of the Ankara backend serving Haven. Defaults to `https://ankara.aquabtc.com`. Override for staging/local dev. **HTTPS required** — the SDK refuses to fetch the attestation bundle over plaintext.                                                                       |
+| `HAVEN_BASE_URL`   | Origin of the Ankara backend serving Haven. Defaults to `https://ankara.aquabtc.com`. Override for staging/local dev. **HTTPS required** — the relay never talks plaintext.                                                                       |
 | `HAVEN_API_KEY`    | Your `hvn1_…` key. Lives **only** here, never in `opencode.json`.                                                                                                                                                                                                                |
 | `HOST` / `PORT`    | Where the proxy listens. Defaults `127.0.0.1:3301`.                                                                                                                                                                                                                              |
 | `HAVEN_MODELS`     | Comma-separated model ids exposed at `/v1/models`. Overrides the live list from `/pricing/` — set it only to try an id before the backend publishes it, since the proxy then also stops rejecting unknown ids. Ids use `-`, not `.` (e.g. `kimi-k3-1-pro`, not `kimi-k3.1-pro`). |
@@ -376,7 +376,7 @@ prompt or the completion. OpenCode, on the other hand, speaks plaintext OpenAI: 
 expects JSON/SSE back. It cannot encrypt a body to an enclave.
 
 Rather than make Haven decrypt server-side (which would mean Haven reads every prompt — a trust
-change), this proxy runs the `SecureClient` SDK **on your machine**. OpenCode talks plaintext to
+change), this proxy runs the `tinfoil` SDK **on your machine**. OpenCode talks plaintext to
 `localhost`; the proxy attests the enclave, encrypts/decrypts locally, and relays ciphertext through
 Haven. The encryption boundary stays on your machine. It is essentially a headless version of the
 in-repo `templates/haven/verify_console.html`.
@@ -394,6 +394,6 @@ OpenAI endpoint on Haven itself — would let the backend read all prompts/compl
 
 ## Requirements
 
-- Node 20.12+ (the SecureClient SDK needs 20; `AbortSignal.any` requires 20.3; `process.loadEnvFile` requires 20.12) —
+- Node 24.22.1+ (the oldest Node 24 release that the `tinfoil` SDK supports) —
   **or no Node at all** with the [standalone executable](#standalone-executable-no-node-required).
 - A Haven API key (`hvn1_…`) with a positive balance.

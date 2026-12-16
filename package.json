@@ -23,11 +23,11 @@
     "version:set": "node scripts/set-version.mjs"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24.22.1"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.11",
-    "tinfoil": "^1.1.10",
+    "tinfoil": "^2.1.0",
     "zod": "^4.1.8"
   },
   "devDependencies": {

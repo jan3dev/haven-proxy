@@ -1,9 +1,9 @@
 // Tests for the relay core (src/relay.js) — run with `npm test` (node --test).
 //
 // The integration tests stand up a local HTTP server that plays Ankara and stub
-// SecureClient.fetch to POST through the (wrapped) global fetch, throwing on
-// non-2xx like the SDK's missing-nonce protocol error does. That exercises the
-// real capture/classify/retry paths without enclaves or attestation.
+// the attested client with one that POSTs in the clear and, like the SDK, hands
+// back a non-2xx response as it is. That exercises the real classify/retry
+// paths without enclaves or attestation.
 import { test, describe, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -311,7 +311,7 @@ describe("fetchCatalog", () => {
   });
 });
 
-describe("relay integration (fake Ankara + stubbed SecureClient)", () => {
+describe("relay integration (fake Ankara + stubbed client)", () => {
   const COMPLETION = {
     id: "cmpl-1",
     object: "chat.completion",
@@ -392,27 +392,17 @@ describe("relay integration (fake Ankara + stubbed SecureClient)", () => {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = server.address().port;
 
-    // SecureClient's constructor insists on HTTPS, but the relay's capture and
-    // signal logic match on host only — so build the relay against an https
-    // root and have the stub POST to the plain-http server on the same port.
-    const root = `https://127.0.0.1:${port}/api/v1/haven`;
-    const httpRoot = `http://127.0.0.1:${port}/api/v1/haven`;
-    makeRelay = (opts = {}) => {
-      const obj = createSecureRelay({ havenApiRoot: root, apiKey: "hvn1_test", ...opts });
-      Object.defineProperty(obj.client, "fetch", {
-        value: async (path, init) => {
-          const res = await globalThis.fetch(`${httpRoot}/${path}`, init);
-          if (!res.ok) throw new Error("Missing Ehbp-Response-Nonce header");
-          return res;
-        },
-      });
-      Object.defineProperty(obj.client, "reset", {
-        value: () => {
-          resets++;
-        },
-      });
-      return obj;
-    };
+    const root = `http://127.0.0.1:${port}/api/v1/haven`;
+    const stubClient = async (havenApiRoot) => ({
+      baseURL: `${havenApiRoot}/`,
+      // Looked up per call, so a test can swap globalThis.fetch to observe the hop.
+      fetch: (url, init) => globalThis.fetch(url, init),
+      reverify: async () => {
+        resets++;
+      },
+    });
+    makeRelay = (opts = {}) =>
+      createSecureRelay({ havenApiRoot: root, apiKey: "hvn1_test", createClient: stubClient, ...opts });
     relayObj = makeRelay();
   });
 
@@ -451,7 +441,37 @@ describe("relay integration (fake Ankara + stubbed SecureClient)", () => {
     assert.equal(hits, 2);
   });
 
-  test("wrapped stale-key 422 → reset, retry once, succeed", async () => {
+  test("a client that cannot be created → 502, and the next call tries again", async () => {
+    let attempts = 0;
+    const flaky = makeRelay({
+      createClient: async (havenApiRoot) => {
+        if (++attempts === 1) throw new Error("attestation relay unreachable");
+        return { baseURL: `${havenApiRoot}/`, fetch: (url, init) => globalThis.fetch(url, init) };
+      },
+    });
+
+    const failed = await flaky.relay({ model: "gpt-oss-120b", messages: [] });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.status, 502);
+    assert.doesNotMatch(failed.error.message, /unreachable/, "SDK error text must not leak");
+    assert.equal(hits, 0);
+
+    mode = "ok";
+    assert.equal((await flaky.relay({ model: "gpt-oss-120b", messages: [] })).ok, true);
+    assert.equal(attempts, 2);
+  });
+
+  test("the caller's abort reaches the upstream request", async () => {
+    mode = "ssehang";
+    const ctrl = new AbortController();
+    const out = await relayObj.relay({ model: "gpt-oss-120b", messages: [], stream: true }, { signal: ctrl.signal });
+    const reader = out.stream.getReader();
+    await reader.read();
+    ctrl.abort();
+    await assert.rejects(withTimeout(reader.read(), "abort to reach the stream"), { name: "AbortError" });
+  });
+
+  test("wrapped stale-key 422 → re-attest, retry once, succeed", async () => {
     mode = "recover";
     const out = await relayObj.relay({ model: "gpt-oss-120b", messages: [] });
     assert.equal(out.ok, true);
