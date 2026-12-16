@@ -37,6 +37,8 @@ import { logPath, windowsLauncherPath } from "haven-proxy/daemon";
 import { trayIcon } from "./tray-icon.js";
 
 const MAX_LOG_BYTES = 5 * 1024 * 1024; // same rotation policy as the CLI daemon
+// Release CI stamps app/package.json from the tag, so this matches the installer.
+const APP_LABEL = `Haven Proxy v${app.getVersion()}`;
 
 let tray = null;
 let proxy = null; // handle from createProxyServer while running
@@ -103,7 +105,7 @@ function notifyRunning() {
 app.whenReady().then(async () => {
   if (process.platform === "darwin") app.dock.hide();
   tray = new Tray(trayIcon(false));
-  tray.setToolTip("Haven Proxy");
+  tray.setToolTip(APP_LABEL);
   // The tray glyph is picked for the current light/dark tray background, so
   // redraw it when the system theme flips under us.
   nativeTheme.on("updated", updateTrayIcon);
@@ -297,6 +299,7 @@ function statusLine() {
 function buildMenu() {
   const { cfg } = loadConfig();
   return Menu.buildFromTemplate([
+    { label: APP_LABEL, enabled: false },
     { label: statusLine(), enabled: false },
     ...(cfg.apiKey ? [{ label: `Key: ${redactKey(cfg.apiKey)}`, enabled: false }] : []),
     { label: cfg.apiKey ? balance.text : "No API key — enter one below", enabled: false },
