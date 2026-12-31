@@ -25,6 +25,7 @@ import {
   saveOpencodeProvider,
   ensureOpencodeProvider,
   removeOpencodeProvider,
+  migrateOpencodeDefaultModel,
   removeOpencodeDefaultModel,
   opencodeDefaultModelStatus,
   removeOpencodeExternalDirPrompt,
@@ -33,7 +34,7 @@ import {
   pruneLegacyOpencodeConfig,
 } from "../src/config.js";
 
-const ENV_KEYS = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "APPDATA"];
+const ENV_KEYS = ["HAVEN_CONFIG", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME", "APPDATA"];
 const ids = () => [...MODEL_IDS].sort().join();
 
 // A catalog as resolveCatalog would hand one over: the built-in list, with per-id
@@ -53,6 +54,7 @@ beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
   dir = mkdtempSync(join(tmpdir(), "haven-oc-"));
   process.env.OPENCODE_CONFIG_DIR = dir;
+  process.env.HAVEN_CONFIG = join(dir, "haven", "config.json");
 });
 
 afterEach(() => {
@@ -417,12 +419,36 @@ describe("default model", () => {
     assert.equal("model" in read(), false);
   });
 
-  test("overwrites an existing managed value", () => {
-    write({ model: "haven/kimi-k3" });
-    const { defaultModel, keptModel } = saveOpencodeProvider(DEFAULT_BASE_URL, opts);
-    assert.equal(defaultModel, desired);
-    assert.equal(keptModel, null);
+  test("the default is GLM-5.3", () => assert.equal(desired, "haven-local/glm-5-3"));
+
+  test("keeps another Haven model the user picked", () => {
+    write({ model: "haven/kimi-k3-1-pro" });
+    const { defaultModel, keptModel } = saveOpencodeProvider(DEFAULT_BASE_URL, { ...opts, catalog: catalogOf() });
+    assert.equal(defaultModel, null);
+    assert.equal(keptModel, "haven/kimi-k3-1-pro");
+    assert.equal(read().model, "haven/kimi-k3-1-pro");
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, { ...opts, catalog: catalogOf() }).changed, false);
+  });
+
+  test("replaces a Haven model only when a fetched catalog no longer lists it", () => {
+    write({ model: "haven-local/retired-1b" });
+    saveOpencodeProvider(DEFAULT_BASE_URL, opts); // offline: the built-in list proves nothing
+    assert.equal(read().model, "haven-local/retired-1b");
+
+    const online = { ...opts, catalog: catalogOf() };
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, online).changed, true);
     assert.equal(read().model, desired);
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, online).changed, false);
+  });
+
+  test("keepExisting: false replaces any model, then converges", () => {
+    const overwrite = { ...opts, keepExisting: false };
+    for (const model of ["anthropic/claude-sonnet-4-5", "haven/kimi-k3-1-pro"]) {
+      write({ model });
+      assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, overwrite).defaultModel, desired);
+      assert.equal(read().model, desired);
+      assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, overwrite).changed, false);
+    }
   });
 
   test("never clobbers a third-party value the user set by hand", () => {
@@ -448,16 +474,27 @@ describe("default model", () => {
     assert.equal(read().model, "anthropic/claude-sonnet-4-5");
   });
 
-  test("a managed-but-wrong value counts as stale and is repaired", () => {
-    saveOpencodeProvider(DEFAULT_BASE_URL, opts);
-    const doc = read();
-    doc.model = `haven/${DEFAULT_MODEL_ID}`; // hand-edited to the cold path
-    write(doc);
-
-    assert.equal(opencodeProviderStatus(DEFAULT_BASE_URL, opts).stale, true);
-    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, true);
+  test("the old automatic default moves once; picking it again sticks", () => {
+    write({ model: "haven-local/gpt-oss-120b", theme: "tokyonight" });
+    assert.equal(migrateOpencodeDefaultModel().migrated, true);
     assert.equal(read().model, desired);
-    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, opts).changed, false);
+    assert.equal(read().theme, "tokyonight");
+
+    write({ model: "haven-local/gpt-oss-120b" });
+    assert.equal(migrateOpencodeDefaultModel().migrated, false);
+    assert.equal(read().model, "haven-local/gpt-oss-120b");
+  });
+
+  test("the migration leaves other models and an opted-out user alone, and keeps our own config", () => {
+    write({ model: "haven/gpt-oss-120b" });
+    assert.equal(migrateOpencodeDefaultModel().migrated, false);
+
+    const own = { apiKey: "hvn1_test", opencodeDefaultModel: false };
+    writeFileSync(process.env.HAVEN_CONFIG, JSON.stringify(own));
+    write({ model: "haven-local/gpt-oss-120b" });
+    assert.equal(migrateOpencodeDefaultModel().migrated, false);
+    assert.equal(read().model, "haven-local/gpt-oss-120b");
+    assert.deepEqual(JSON.parse(readFileSync(process.env.HAVEN_CONFIG, "utf8")), { ...own, opencodeDefaultMigrated: true });
   });
 
   test("a missing model key is stale with the option on, not stale with it off", () => {
@@ -553,6 +590,23 @@ describe("outside-folder prompt", () => {
     write({ permissions: "allow" });
     assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, opts).externalDirPrompt, "kept");
     assert.equal(read().permissions, "allow");
+  });
+
+  test("keepExisting: false replaces the user's own rules and the legacy setting, then converges", () => {
+    const overwrite = { ...opts, keepExisting: false };
+    write({
+      permissions: [allowAll, { ...rule, resource: "~/reference/*", effect: "allow" }, { ...rule, effect: "deny" }],
+      permission: { external_directory: "allow", bash: "ask" },
+    });
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, overwrite).externalDirPrompt, "set");
+    assert.deepEqual(read().permissions, [allowAll, rule]);
+    assert.deepEqual(read().permission, { bash: "ask" });
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, overwrite).changed, false);
+
+    write({ permissions: "allow" }); // malformed: still not ours to guess at
+    assert.equal(saveOpencodeProvider(DEFAULT_BASE_URL, overwrite).externalDirPrompt, "kept");
+    assert.equal(read().permissions, "allow");
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, overwrite).changed, false);
   });
 
   // Same rewrite-loop guard as the default model: status must mirror the write.

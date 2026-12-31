@@ -17,7 +17,7 @@ import { parseArgs } from "node:util";
 try { process.loadEnvFile(); } catch (e) { if (e?.code !== "ENOENT") throw e; }
 import { DEFAULT_TIMEOUT_MS, validateKey, formatBalance } from "./relay.js";
 import { resolveCatalog } from "./catalog.js";
-import { loadConfig, saveConfig, deleteConfig, requireAuth, redactKey, normalizeBaseURL, promptApiKey, DEFAULT_BASE_URL, opencodeConfigPath, saveOpencodeProvider, removeOpencodeProvider, removeOpencodeExternalDirPrompt, opencodeShadowingConfigs, pruneLegacyOpencodeConfig } from "./config.js";
+import { loadConfig, saveConfig, deleteConfig, requireAuth, redactKey, normalizeBaseURL, promptApiKey, DEFAULT_BASE_URL, opencodeConfigPath, opencodeExtras, migrateOpencodeDefaultModel, saveOpencodeProvider, removeOpencodeProvider, removeOpencodeExternalDirPrompt, opencodeShadowingConfigs, pruneLegacyOpencodeConfig } from "./config.js";
 import { startDaemon, stopDaemon, statusDaemon, startupCommand } from "./daemon.js";
 import { createProxyServer, DEFAULT_PORT } from "./server.js";
 import { DEFAULT_MODEL_ID } from "./defaults.js";
@@ -68,12 +68,13 @@ Options (login):
                                   login points OpenCode's default model at
                                   "haven-local/${DEFAULT_MODEL_ID}" for a faster first prompt
                                   (the local proxy keeps the attestation warm). A default
-                                  you set by hand to another provider is never overwritten.
+                                  you already have is kept, unless you turned off "Keep
+                                  existing OpenCode settings" in the tray app.
       --default-model             Re-enable that after a --no-default-model
       --no-external-dir-prompt    Don't add the OpenCode rule that asks before a session
                                   reads or changes files outside the folder it runs in.
                                   The rule applies to all OpenCode providers. Your own
-                                  external_directory rules are never overwritten.
+                                  external_directory rules are kept, with the same exception.
       --external-dir-prompt       Re-enable that after a --no-external-dir-prompt
 
 Global:
@@ -169,10 +170,8 @@ if (subcommand === "login") {
         const nextCfg = { ...cfg, apiKey, baseURL };
         if (values["no-default-model"]) nextCfg.opencodeDefaultModel = false;
         else if (values["default-model"]) nextCfg.opencodeDefaultModel = true;
-        const setDefaultModel = nextCfg.opencodeDefaultModel !== false;
         if (values["no-external-dir-prompt"]) nextCfg.opencodeExternalDirPrompt = false;
         else if (values["external-dir-prompt"]) nextCfg.opencodeExternalDirPrompt = true;
-        const externalDirPrompt = nextCfg.opencodeExternalDirPrompt !== false;
         const path = saveConfig(nextCfg);
         console.log(`[haven-proxy] Credentials saved to ${path}`);
         const proxyPort = Number(values.port) || DEFAULT_PORT;
@@ -186,11 +185,11 @@ if (subcommand === "login") {
         }
         console.log(`[haven-proxy] Writing Haven providers to ${ocTarget}…`);
         try {
+          migrateOpencodeDefaultModel();
           const { path: ocPath, existed, otherProviders, defaultModel, keptModel, externalDirPrompt: externalDir } = saveOpencodeProvider(baseURL, {
             proxyPort,
             catalog: catalog.source === "builtin" ? undefined : catalog.models,
-            setDefaultModel,
-            externalDirPrompt,
+            ...opencodeExtras(nextCfg),
           });
           // An explicit opt-out also takes back a rule an earlier login wrote.
           if (values["no-external-dir-prompt"] && removeOpencodeExternalDirPrompt().removed) {
@@ -207,7 +206,7 @@ if (subcommand === "login") {
             console.log(`[haven-proxy] Set OpenCode's default model to "${defaultModel}" for a faster first prompt (opt out with --no-default-model).`);
             console.log(`[haven-proxy] Restart OpenCode — new sessions use "${defaultModel}" through the proxy on port ${proxyPort}.`);
           } else if (keptModel) {
-            console.log(`[haven-proxy] Kept your existing OpenCode default model "${keptModel}" — pick a haven-local/… model in OpenCode to use Haven.`);
+            console.log(`[haven-proxy] Kept your existing OpenCode default model "${keptModel}".`);
             console.log(`[haven-proxy] Restart OpenCode, then pick "haven-local/${DEFAULT_MODEL_ID}" (or any Haven model).`);
           } else {
             console.log(`[haven-proxy] Restart OpenCode, then pick "haven-local/${DEFAULT_MODEL_ID}" (or any Haven model).`);

@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { DEFAULT_BASE_URL, DEFAULT_PORT, MODELS, defaultModelId, opencodeModels } from "./defaults.js";
+import { DEFAULT_BASE_URL, DEFAULT_PORT, DEFAULT_MODEL_ID, OLD_DEFAULT_MODEL_ID, MODELS, defaultModelId, opencodeModels } from "./defaults.js";
 
 export { DEFAULT_BASE_URL };
 
@@ -139,10 +139,15 @@ const OPENCODE_SCHEMA = "https://opencode.ai/config.json";
 // The two provider ids we own; everything else in the file is the user's.
 const MANAGED_IDS = ["haven", "haven-local"];
 
-// A top-level `model` value is ours to manage only while it points at one of our
-// providers. A hand-set third-party default is never touched — the write and the
-// staleness check both use this predicate, and they must stay mirrored or
-// `ensure` would rewrite the file on every run.
+// The saved choices behind a registration, shared by the CLI and the tray app.
+// All are on unless the user turned them off.
+export const opencodeExtras = (cfg) => ({
+  setDefaultModel: cfg.opencodeDefaultModel !== false,
+  externalDirPrompt: cfg.opencodeExternalDirPrompt !== false,
+  keepExisting: cfg.opencodeKeepExisting !== false,
+});
+
+// A top-level `model` value is ours to remove only while it points at one of our providers.
 const isManagedModel = (value) =>
   typeof value === "string" && MANAGED_IDS.some((id) => value.startsWith(`${id}/`));
 
@@ -153,6 +158,17 @@ const desiredDefaultModel = (models) => {
   const id = defaultModelId(models);
   return id ? `haven-local/${id}` : null;
 };
+
+// May we write our default over the current `model`? The write and the staleness
+// check both use this predicate, and they must stay mirrored or `ensure` would
+// rewrite the file on every run. Even with `keepExisting`, a Haven model the
+// backend no longer serves is replaced: every request to it would fail.
+const canSetDefaultModel = (doc, { catalog, keepExisting }) =>
+  !keepExisting ||
+  doc.model === undefined ||
+  (isManagedModel(doc.model) &&
+    Boolean(catalog?.length) &&
+    !catalog.some((m) => m.id === doc.model.slice(doc.model.indexOf("/") + 1)));
 // #semver: resolves against release tags, so users install the latest release
 // instead of whatever is on main. `*` has no upper bound on purpose: a new
 // major reaches every user with no range bump, so a breaking release needs care.
@@ -250,12 +266,31 @@ const hasExternalDirRule = (doc) =>
 
 // We add the rule only when the user has no outside-directory policy of their
 // own, in either the current `permissions` array or the legacy `permission`
-// object. The write and the staleness check both use this predicate (same
-// mirroring contract as isManagedModel).
+// object.
 const canAddExternalDirRule = (doc) =>
   (doc.permissions === undefined || Array.isArray(doc.permissions)) &&
   !doc.permissions?.some((rule) => rule?.action === EXTERNAL_DIR_RULE.action) &&
   doc.permission?.external_directory === undefined;
+
+// Does the file need our rule written? The write and the staleness check both use
+// this (same mirroring contract as canSetDefaultModel). Without `keepExisting`,
+// any other outside-directory policy counts too. A malformed `permissions` never does.
+function needsExternalDirRule(doc, keepExisting) {
+  if (keepExisting || canAddExternalDirRule(doc)) return canAddExternalDirRule(doc);
+  if (doc.permissions !== undefined && !Array.isArray(doc.permissions)) return false;
+  const rules = (doc.permissions ?? []).filter((rule) => rule?.action === EXTERNAL_DIR_RULE.action);
+  return rules.length !== 1 || !isExternalDirRule(rules[0]) || doc.permission?.external_directory !== undefined;
+}
+
+// Drops any outside-directory policy already there, then appends ours last:
+// OpenCode uses the last matching rule, so ours outranks a broad allow.
+function writeExternalDirRule(doc) {
+  const others = (doc.permissions ?? []).filter((rule) => rule?.action !== EXTERNAL_DIR_RULE.action);
+  doc.permissions = [...others, { ...EXTERNAL_DIR_RULE }];
+  if (doc.permission?.external_directory === undefined) return;
+  delete doc.permission.external_directory;
+  if (!Object.keys(doc.permission).length) delete doc.permission;
+}
 
 // Returns whether anything was removed. An emptied array goes too, so logout
 // leaves no stub behind.
@@ -322,10 +357,9 @@ function sameEntry(actual, want) {
 
 // Is our pair of entries present, and does it match what we'd write now?
 // `catalog` (optional, from resolveCatalog) feeds the resolution in resolveModels.
-// With `setDefaultModel`, a missing or managed-but-outdated top-level `model`
-// also counts as stale — a third-party value never does (mirror of the write).
-// With `externalDirPrompt`, so does a missing outside-directory rule we may add.
-export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt } = {}) {
+// With `setDefaultModel` and `externalDirPrompt`, a default model or an
+// outside-directory rule that a save would write also counts as stale.
+export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt, keepExisting = true } = {}) {
   const path = opencodeConfigPath();
   let doc;
   try {
@@ -339,24 +373,22 @@ export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, cata
   let stale = !registered || MANAGED_IDS.some((id) => !sameEntry(doc.provider[id], want[id]));
   if (setDefaultModel && !stale) {
     const desired = desiredDefaultModel(models);
-    stale = Boolean(
-      desired &&
-        (doc.model === undefined || (isManagedModel(doc.model) && doc.model !== desired)),
-    );
+    stale = Boolean(desired && doc.model !== desired && canSetDefaultModel(doc, { catalog, keepExisting }));
   }
-  if (externalDirPrompt && !stale) stale = canAddExternalDirRule(doc);
+  if (externalDirPrompt && !stale) stale = needsExternalDirRule(doc, keepExisting);
   return { path, registered, stale };
 }
 
 // Merge both Haven provider entries into the global OpenCode config. Creates the
 // file if absent; preserves every other provider and top-level key. With
 // `setDefaultModel`, also points OpenCode's top-level `model` at haven-local for
-// a faster first prompt — but only when the key is absent or already ours
-// (`defaultModel` reports what was written, `keptModel` a value we refused to touch).
+// a faster first prompt (`defaultModel` reports our default when it is in place,
+// `keptModel` a value we left alone).
 // With `externalDirPrompt`, also makes OpenCode ask before it touches a path
 // outside the session folder. The result's `externalDirPrompt` is "set" when our
 // rule is in place, "kept" when the user's own policy stays, else null.
-export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt } = {}) {
+// `keepExisting: false` lets both replace a value the user set.
+export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt, keepExisting = true } = {}) {
   const path = opencodeConfigPath();
   assertWritable(path);
   const { doc, existed } = readJsonDoc(path);
@@ -372,7 +404,7 @@ export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalo
   let keptModel = null;
   if (setDefaultModel) {
     const desired = desiredDefaultModel(models);
-    if (desired && (doc.model === undefined || isManagedModel(doc.model))) {
+    if (desired && (doc.model === desired || canSetDefaultModel(doc, { catalog, keepExisting }))) {
       doc.model = defaultModel = desired;
     } else if (desired) {
       keptModel = doc.model;
@@ -380,8 +412,7 @@ export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalo
   }
   let externalDir = null;
   if (externalDirPrompt) {
-    // Appended last: OpenCode uses the last matching rule, so ours outranks a broad allow.
-    if (canAddExternalDirRule(doc)) doc.permissions = [...(doc.permissions ?? []), { ...EXTERNAL_DIR_RULE }];
+    if (needsExternalDirRule(doc, keepExisting)) writeExternalDirRule(doc);
     externalDir = hasExternalDirRule(doc) ? "set" : "kept";
   }
   writeJsonDoc(path, doc);
@@ -394,6 +425,27 @@ export function ensureOpencodeProvider(baseURL, opts = {}) {
   const { path, registered, stale } = opencodeProviderStatus(baseURL, opts);
   if (registered && !stale) return { path, changed: false };
   return { ...saveOpencodeProvider(baseURL, opts), changed: true };
+}
+
+// Move a default model an earlier release wrote to the current default. Runs once
+// per install (flag in our own config), so a user who then picks the old model
+// again keeps it. Call before the registration, which repairs the value if the
+// backend doesn't serve the new default.
+export function migrateOpencodeDefaultModel() {
+  // Raw file, not loadConfig: env overrides must not get persisted here.
+  const { doc: cfg } = readJsonDoc(configPath());
+  if (cfg.opencodeDefaultMigrated) return { migrated: false };
+  const path = opencodeConfigPath();
+  const { doc } = readJsonDoc(path);
+  const migrated =
+    opencodeExtras(cfg).setDefaultModel && doc.model === `haven-local/${OLD_DEFAULT_MODEL_ID}`;
+  if (migrated) {
+    assertWritable(path);
+    doc.model = `haven-local/${DEFAULT_MODEL_ID}`;
+    writeJsonDoc(path, doc);
+  }
+  saveConfig({ ...cfg, opencodeDefaultMigrated: true });
+  return { migrated };
 }
 
 // Remove both Haven provider entries from the global OpenCode config on logout.
