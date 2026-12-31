@@ -140,11 +140,10 @@ const OPENCODE_SCHEMA = "https://opencode.ai/config.json";
 const MANAGED_IDS = ["haven", "haven-local"];
 
 // The saved choices behind a registration, shared by the CLI and the tray app.
-// All are on unless the user turned them off.
+// Both are on unless the user turned them off.
 export const opencodeExtras = (cfg) => ({
   setDefaultModel: cfg.opencodeDefaultModel !== false,
   externalDirPrompt: cfg.opencodeExternalDirPrompt !== false,
-  keepExisting: cfg.opencodeKeepExisting !== false,
 });
 
 // A top-level `model` value is ours to remove only while it points at one of our providers.
@@ -387,7 +386,8 @@ export function opencodeProviderStatus(baseURL, { proxyPort = DEFAULT_PORT, cata
 // With `externalDirPrompt`, also makes OpenCode ask before it touches a path
 // outside the session folder. The result's `externalDirPrompt` is "set" when our
 // rule is in place, "kept" when the user's own policy stays, else null.
-// `keepExisting: false` lets both replace a value the user set.
+// `keepExisting: false` lets both replace a value the user set. It is a per-call
+// choice (the tray app's one-time "Replace" action), never a saved mode.
 export function saveOpencodeProvider(baseURL, { proxyPort = DEFAULT_PORT, catalog, setDefaultModel, externalDirPrompt, keepExisting = true } = {}) {
   const path = opencodeConfigPath();
   assertWritable(path);
@@ -480,16 +480,6 @@ export function removeOpencodeExternalDirPrompt() {
   return { path, removed: true };
 }
 
-// Is our outside-directory rule on disk? Drives the tray checkbox.
-export function opencodeExternalDirPromptStatus() {
-  const path = opencodeConfigPath();
-  try {
-    return { path, set: hasExternalDirRule(readJsonDoc(path).doc) };
-  } catch {
-    return { path, set: false };
-  }
-}
-
 // Unset our default model but keep the provider entries (the tray app's
 // "default model" toggle turning off).
 export function removeOpencodeDefaultModel() {
@@ -502,15 +492,26 @@ export function removeOpencodeDefaultModel() {
   return { path, removed: true };
 }
 
-// Does opencode.json currently carry a default model we own? Drives the tray
-// checkbox from on-disk truth, like opencodeProviderStatus does for registration.
-export function opencodeDefaultModelStatus() {
+// What opencode.json holds now for each setting we manage, so a UI can show the
+// real value and whose it is: "haven" is ours, "other" is the user's own (kept
+// unless they ask for a one-time replace), "none" is unset. A `permissions` value
+// that is not a list is "malformed", and no write of ours changes it.
+export function opencodeSettingsStatus() {
   const path = opencodeConfigPath();
   try {
     const { doc } = readJsonDoc(path);
-    return { path, set: isManagedModel(doc.model) };
-  } catch {
-    return { path, set: false };
+    const defaultModel =
+      doc.model === undefined
+        ? { state: "none" }
+        : { state: isManagedModel(doc.model) ? "haven" : "other", value: String(doc.model) };
+    const externalDir = hasExternalDirRule(doc) ? "haven"
+      : doc.permissions !== undefined && !Array.isArray(doc.permissions) ? "malformed"
+      : canAddExternalDirRule(doc) ? "none"
+      : "other";
+    const registered = MANAGED_IDS.every((id) => Boolean(doc.provider?.[id]));
+    return { path, registered, defaultModel, externalDir };
+  } catch (err) {
+    return { path, error: err.message };
   }
 }
 

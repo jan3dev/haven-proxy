@@ -163,6 +163,14 @@ export function compose(rgba, cov, [r, g, b], alpha = 1) {
   return rgba;
 }
 
+/** Clears the pixels masked by `cov`, to cut a shape out of what is drawn. */
+export function erase(rgba, cov) {
+  for (let i = 0; i < cov.length; i++) {
+    rgba[i * 4 + 3] = Math.round(rgba[i * 4 + 3] * (1 - Math.min(1, cov[i])));
+  }
+  return rgba;
+}
+
 /** Fits contours into `size` x `size`, scaled to `scale` of the box and centred. */
 export function fitted(svg, size, scale) {
   const factor = (size * scale) / Math.max(svg.width, svg.height);

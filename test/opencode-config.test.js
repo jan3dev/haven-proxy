@@ -27,9 +27,8 @@ import {
   removeOpencodeProvider,
   migrateOpencodeDefaultModel,
   removeOpencodeDefaultModel,
-  opencodeDefaultModelStatus,
   removeOpencodeExternalDirPrompt,
-  opencodeExternalDirPromptStatus,
+  opencodeSettingsStatus,
   opencodeShadowingConfigs,
   pruneLegacyOpencodeConfig,
 } from "../src/config.js";
@@ -536,14 +535,26 @@ describe("default model", () => {
     assert.equal(read().model, "anthropic/claude-sonnet-4-5");
   });
 
-  test("opencodeDefaultModelStatus reflects on-disk ownership", () => {
-    assert.equal(opencodeDefaultModelStatus().set, false); // no file
+  test("opencodeSettingsStatus tells our default model from the user's", () => {
+    assert.deepEqual(opencodeSettingsStatus().defaultModel, { state: "none" }); // no file
     saveOpencodeProvider(DEFAULT_BASE_URL, opts);
-    assert.equal(opencodeDefaultModelStatus().set, true);
+    assert.deepEqual(opencodeSettingsStatus().defaultModel, { state: "haven", value: desired });
     removeOpencodeDefaultModel();
-    assert.equal(opencodeDefaultModelStatus().set, false);
+    assert.deepEqual(opencodeSettingsStatus().defaultModel, { state: "none" });
     write({ model: "anthropic/claude-sonnet-4-5" });
-    assert.equal(opencodeDefaultModelStatus().set, false);
+    assert.deepEqual(opencodeSettingsStatus().defaultModel, { state: "other", value: "anthropic/claude-sonnet-4-5" });
+  });
+
+  // The tray app's "Replace" action: one write with keepExisting off, and only
+  // for the setting the user asked about.
+  test("a one-time replace takes the model, leaves the user's rules, and stays put", () => {
+    const own = { action: "external_directory", resource: "~/reference/*", effect: "allow" };
+    write({ model: "anthropic/claude-sonnet-4-5", permissions: [own] });
+    saveOpencodeProvider(DEFAULT_BASE_URL, { setDefaultModel: true, keepExisting: false });
+    assert.equal(read().model, desired);
+    assert.deepEqual(read().permissions, [own]);
+    const everyStart = { setDefaultModel: true, externalDirPrompt: true };
+    assert.equal(ensureOpencodeProvider(DEFAULT_BASE_URL, everyStart).changed, false);
   });
 
   test("defaultModelId prefers the constant, falls back to first, and an empty list writes no key", () => {
@@ -646,12 +657,25 @@ describe("outside-folder prompt", () => {
     assert.equal(removeOpencodeExternalDirPrompt().removed, false); // already gone
   });
 
-  test("opencodeExternalDirPromptStatus reflects the rule on disk", () => {
-    assert.equal(opencodeExternalDirPromptStatus().set, false); // no file
+  test("opencodeSettingsStatus tells our rule from the user's policy", () => {
+    const state = () => opencodeSettingsStatus().externalDir;
+    assert.equal(state(), "none"); // no file
     saveOpencodeProvider(DEFAULT_BASE_URL, opts);
-    assert.equal(opencodeExternalDirPromptStatus().set, true);
+    assert.equal(state(), "haven");
     write({ permissions: [{ ...rule, effect: "deny" }] });
-    assert.equal(opencodeExternalDirPromptStatus().set, false); // not our exact rule
+    assert.equal(state(), "other"); // not our exact rule
+    write({ permission: { external_directory: "allow" } });
+    assert.equal(state(), "other"); // legacy syntax
+    write({ permissions: "allow" });
+    assert.equal(state(), "malformed");
+  });
+
+  test("opencodeSettingsStatus reports registration, and an unreadable file as an error", () => {
+    assert.equal(opencodeSettingsStatus().registered, false);
+    saveOpencodeProvider(DEFAULT_BASE_URL);
+    assert.equal(opencodeSettingsStatus().registered, true);
+    writeFileSync(opencodeConfigPath(), "{ not json");
+    assert.match(opencodeSettingsStatus().error, /not valid JSON/);
   });
 });
 
