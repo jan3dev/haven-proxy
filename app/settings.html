@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'"
+    />
+    <title>Haven Proxy</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="settings.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <!-- build/haven-logomark.svg, inline so it takes the text colour of the theme -->
+      <svg class="logo" viewBox="0 0 253.22 306.98" fill="currentColor" aria-hidden="true">
+        <path d="M253.09 104.72L253.06 48.15L126.61 0L0.16 48.15L0.129997 104.72L0 221.4L126.61 306.98L253.22 221.4L253.09 104.72ZM126.6 274.11L27.05 206.9L27.16 104.75L27.18 66.91L126.61 29.29L226.04 66.91L226.06 104.75L226.17 206.9L126.62 274.11H126.6Z" />
+        <path d="M189.743 87.6446V190.898L163.419 208.71L163.477 156.348H89.1595L89.2273 208.71L62.9029 190.898V87.6446L89.2273 77.7097L89.1499 130.032L126.298 130.061L163.487 130.032L163.419 77.7097L189.743 87.6446Z" />
+      </svg>
+      <h1>Haven Proxy</h1>
+      <span id="proxy-pill" class="pill"></span>
+    </header>
+
+    <nav id="tabs" role="tablist">
+      <button role="tab" data-tab="account" aria-selected="true">Account</button>
+      <button role="tab" data-tab="opencode" aria-selected="false">OpenCode</button>
+      <button role="tab" data-tab="general" aria-selected="false">General</button>
+    </nav>
+
+    <main>
+      <section id="tab-account" role="tabpanel">
+        <div id="welcome" hidden>
+          <h2>Welcome</h2>
+          <p class="lead">
+            Paste your Haven API key to start. The key stays on this computer, in
+            <code>~/.haven-proxy/config.json</code>.
+          </p>
+        </div>
+
+        <dl id="account-summary" class="card facts">
+          <div><dt>API key</dt><dd id="key-current" class="mono"></dd></div>
+          <div><dt>Balance</dt><dd id="balance"></dd></div>
+        </dl>
+
+        <form id="account-form" class="card">
+          <label for="key" id="key-label">New API key</label>
+          <input id="key" type="password" placeholder="hvn1_…" autocomplete="off" spellcheck="false" />
+          <p id="key-hint" class="help">Leave this field empty to keep the saved key.</p>
+
+          <details id="advanced">
+            <summary>Advanced</summary>
+            <label for="base-url">Backend URL</label>
+            <div class="inline">
+              <input id="base-url" type="text" placeholder="https://…" spellcheck="false" />
+              <button id="reset-url" type="button" class="secondary">Reset</button>
+            </div>
+            <p class="help warn">Change this only if Haven support tells you to. It sets where your requests go.</p>
+          </details>
+
+          <div id="choices" hidden>
+            <h3>Options</h3>
+            <div id="choice-rows" class="rows"></div>
+            <p class="help after-rows">You can change these later in Settings.</p>
+          </div>
+
+          <div class="actions">
+            <button id="save" type="submit">Save and verify</button>
+            <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+          </div>
+          <p id="account-status" class="status" role="status"></p>
+        </form>
+      </section>
+
+      <section id="tab-opencode" role="tabpanel" hidden>
+        <p id="opencode-problem" class="banner warn" hidden></p>
+        <div id="opencode-rows" class="card rows"></div>
+        <p class="help">
+          Haven writes these settings to <code id="opencode-path"></code>.
+          <button type="button" class="link" data-action="openOpencodeConfig">Open the file</button>
+        </p>
+        <p class="help">The <code>haven/…</code> models work without this proxy. The <code>haven-local/…</code> models need it.</p>
+      </section>
+
+      <section id="tab-general" role="tabpanel" hidden>
+        <dl class="card facts">
+          <div>
+            <dt>Proxy</dt>
+            <dd>
+              <span id="proxy-status"></span>
+              <button id="proxy-toggle" type="button" class="secondary"></button>
+            </dd>
+          </div>
+          <div>
+            <dt>Local URL</dt>
+            <dd>
+              <span id="local-url" class="mono"></span>
+              <button id="copy-url" type="button" class="secondary">Copy</button>
+            </dd>
+          </div>
+        </dl>
+        <div id="general-rows" class="card rows"></div>
+        <dl class="card facts">
+          <div><dt>Version</dt><dd id="version"></dd></div>
+          <div>
+            <dt>Logs</dt>
+            <dd>
+              <span id="log-path" class="mono"></span>
+              <button type="button" class="secondary" data-action="openLogs">Open</button>
+            </dd>
+          </div>
+          <div><dt>Settings file</dt><dd id="config-path" class="mono"></dd></div>
+        </dl>
+        <p class="help">The settings file is shared with the haven-proxy CLI.</p>
+      </section>
+
+      <p id="message" class="banner" role="status" hidden></p>
+    </main>
+  </body>
+</html>

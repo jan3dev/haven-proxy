@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build the directory electron-builder actually packages (app/.bundle, wired up
 // via directories.app). Everything the app needs is bundled into one main.js,
-// so app.asar holds four files instead of the whole dependency tree — the raw
+// so app.asar holds a handful of files instead of the whole dependency tree — the raw
 // node_modules of haven-proxy weighed 24MB, almost all of it dead code that
 // never runs in the tray app (see scripts/build-sea.mjs, which does the same
 // for the CLI and lands at ~1MB).
@@ -37,8 +37,9 @@ await build({
   logLevel: "warning",
 });
 
-// preload.cjs stays CommonJS and only requires electron — nothing to bundle.
-for (const file of ["preload.cjs", "key-window.html"]) {
+// preload.cjs stays CommonJS and only requires electron, and the Settings page
+// is plain files — nothing to bundle.
+for (const file of ["preload.cjs", "settings.html", "settings.css", "settings.js"]) {
   copyFileSync(join(appDir, file), join(outDir, file));
 }
 

@@ -2,7 +2,7 @@ appId: com.jan3.haven-proxy
 productName: Haven Proxy
 directories:
   # Not app/ itself: scripts/prepack.mjs esbuilds everything into .bundle first,
-  # so the package holds four files instead of a 24MB node_modules tree. Always
+  # so the package holds a handful of files instead of a 24MB node_modules tree. Always
   # build via `npm run dist`, which runs that step first.
   #
   # This only stays true because haven-proxy is a devDependency of the app — the

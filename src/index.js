@@ -68,13 +68,12 @@ Options (login):
                                   login points OpenCode's default model at
                                   "haven-local/${DEFAULT_MODEL_ID}" for a faster first prompt
                                   (the local proxy keeps the attestation warm). A default
-                                  you already have is kept, unless you turned off "Keep
-                                  existing OpenCode settings" in the tray app.
+                                  you already have is kept.
       --default-model             Re-enable that after a --no-default-model
       --no-external-dir-prompt    Don't add the OpenCode rule that asks before a session
                                   reads or changes files outside the folder it runs in.
                                   The rule applies to all OpenCode providers. Your own
-                                  external_directory rules are kept, with the same exception.
+                                  external_directory rules are kept.
       --external-dir-prompt       Re-enable that after a --no-external-dir-prompt
 
 Global:
