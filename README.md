@@ -74,19 +74,30 @@ proxy in-process and puts an icon in the system tray — no terminal, no console
 - **First run** asks for your `hvn1_…` key, verifies it, and stores it in the same
   `~/.haven-proxy/config.json` the CLI uses (and registers the OpenCode provider, like
   `haven-proxy login`).
-- **Tray menu**: status + balance, Start/Stop proxy, **Launch at login** toggle, **Register with
-  OpenCode** toggle (persisted — unchecking keeps the Haven entries out across restarts), Open
-  logs, Settings, Quit.
-- **Settings** saves the key and the backend origin as one unit, and verifies the key against the
-  backend shown in the window. Leave the key box blank to keep the stored one. Replacing a stored
-  key asks first, and a key the backend rejects can still be saved with a second, deliberate click.
+- **Tray menu** is short: status and balance, Start/Stop proxy, **Copy local URL** (for tools
+  that take a base URL), Settings, Open logs, Quit. The tooltip shows the status and the balance,
+  and the icon gets a dot when you must act (an error, an invalid key, or a $0 balance).
+- **Settings** holds every option, in three tabs:
+  - **Account** saves the key and the backend origin as one unit, and verifies the key against
+    the backend shown in the window. Leave the key box blank to keep the stored one. Replacing a
+    stored key asks first, and a key the backend rejects can still be saved with a second,
+    deliberate click.
+  - **OpenCode** has one switch each for the provider entries, the default model and the
+    outside-folder prompt. A switch applies at once and persists. Each one shows what is in your
+    OpenCode config now. If a value there is your own, it stays, and **Replace with Haven's**
+    writes Haven's value over it one time.
+  - **General** has **Start Haven Proxy at sign-in** (off by default), Start/Stop, and the paths
+    of the log and settings files.
 - **OpenCode doesn't need the proxy running**: `haven/…` models relay in-process, so they work
   with the app closed. The tray proxy exists for baseURL-only tools (`haven-local/…`, Cline,
   Aider, Continue, …).
-- The Windows installer asks whether to register Haven with OpenCode; on macOS/Linux it defaults
-  to yes and can be toggled in the tray menu.
-- If a CLI-started proxy already owns port 3301, the app shows "Running — CLI instance" instead
+- **You choose the options at install time.** The Windows installer has a page with the three
+  OpenCode options (on by default) and start at sign-in (off by default). macOS and Linux have no
+  installer page, so there the first-run screen asks the same questions. All of them can be
+  changed later in Settings.
+- If a CLI-started proxy already owns port 3301, the app shows "Running (CLI instance)" instead
   of fighting for the port.
+- Starting the app a second time opens the Settings window.
 - Installers per OS are built by CI (`HavenProxy-Setup-*.exe`, `HavenProxy-*.dmg`,
   `HavenProxy-*.AppImage`) — unsigned for now, same SmartScreen/Gatekeeper caveats as the
   [standalone executable](#standalone-executable-no-node-required).
@@ -111,8 +122,8 @@ Electron's `LICENSE` still ships with it, and Chromium's full third-party notice
 listed at `chrome://credits` in any Chromium build and included in the upstream
 [Electron release archives](https://github.com/electron/electron/releases).
 
-Don't enable both the app's "Launch at login" and the CLI's `haven-proxy startup on` — they'd
-race for the port at login (the app warns about this).
+Don't enable both the app's "Start Haven Proxy at sign-in" and the CLI's `haven-proxy startup on`
+— they'd race for the port at login (the app warns about this).
 
 ## Use with OpenCode (recommended — no daemon)
 
@@ -148,16 +159,16 @@ to `haven-local/glm-5-3` — **this changes OpenCode's default model**. Why: the
 keeps the enclave attestation warm across sessions, so the first prompt is fast; the in-process
 `haven/…` path re-attests on the first prompt of every OpenCode session. Notes:
 
-- It assumes the proxy is running (`haven-proxy startup on`, or the tray app's launch-at-login).
+- It assumes the proxy is running (`haven-proxy startup on`, or the tray app's start at sign-in).
   Without it, the default model fails to connect — `haven/…` models still work.
 - A default you already have is kept, also a Haven one. Two exceptions: a Haven model that the
   backend no longer serves is replaced, and `haven-local/gpt-oss-120b` (the default that earlier
   releases wrote) moves to GLM-5.3 once. If you set it back after that, it stays.
 - GLM-5.3 costs more per token than GPT-OSS 120B; see the prices below.
-- To let Haven replace your default model and your `external_directory` rules, turn off **Keep
-  existing OpenCode settings** in the tray menu. It is on by default, and `login` honors it too.
-- Opt out with `haven-proxy login --no-default-model`, the tray menu toggle, or the installer
-  checkbox; `--default-model` re-enables it.
+- To put Haven's default over a default model of your own, use **Replace with Haven's** in the
+  tray app's Settings. It writes one time, so a model you pick later stays.
+- Opt out with `haven-proxy login --no-default-model`, the switch in the tray app's Settings, or
+  the installer checkbox; `--default-model` re-enables it.
 - OpenCode remembers the last-used model per project, so the default only applies to fresh
   sessions/projects.
 
@@ -173,9 +184,10 @@ list, so OpenCode asks you first:
 - It is a prompt, not a sandbox. OpenCode finds the paths in a shell command on a best-effort basis.
 - It uses OpenCode's current `permissions` syntax; an old OpenCode release may not read it.
 - If your config already has an `external_directory` rule (or the legacy `permission` object sets
-  one), yours stays and nothing is added, unless you turned off **Keep existing OpenCode settings**.
-- Opt out with `haven-proxy login --no-external-dir-prompt`, the tray menu toggle, or the installer
-  checkbox; `--external-dir-prompt` re-enables it.
+  one), yours stays and nothing is added. **Replace with Haven's** in the tray app's Settings
+  replaces it one time.
+- Opt out with `haven-proxy login --no-external-dir-prompt`, the switch in the tray app's Settings,
+  or the installer checkbox; `--external-dir-prompt` re-enables it.
 
 **Manual setup** (if you prefer to manage `opencode.json` yourself, e.g. in a project file):
 
