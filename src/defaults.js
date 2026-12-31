@@ -28,9 +28,11 @@ export const MODELS = [
 
 export const MODEL_IDS = MODELS.map((m) => m.id);
 
-// Preferred default model for fresh OpenCode setups: cheapest and fast. If the
-// live catalog no longer serves it, fall back to whatever the backend lists first.
-export const DEFAULT_MODEL_ID = "gpt-oss-120b";
+// Preferred default model for fresh OpenCode setups. If the live catalog no
+// longer serves it, fall back to whatever the backend lists first.
+export const DEFAULT_MODEL_ID = "glm-5-3";
+// What earlier releases wrote as the default (see migrateOpencodeDefaultModel in config.js).
+export const OLD_DEFAULT_MODEL_ID = "gpt-oss-120b";
 export const defaultModelId = (models = MODELS) =>
   models.some((m) => m.id === DEFAULT_MODEL_ID) ? DEFAULT_MODEL_ID : models[0]?.id;
 

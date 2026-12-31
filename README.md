@@ -123,7 +123,7 @@ decrypt) locally and injects `X-Api-Key` itself.
 
 Run `haven-proxy login` once — it saves your key to `~/.haven-proxy/config.json` (mode 0600),
 registers the Haven providers in your global OpenCode config, and sets OpenCode's default model
-to `haven-local/gpt-oss-120b` (see "Default model" below — opt out with `--no-default-model`).
+to `haven-local/glm-5-3` (see "Default model" below — opt out with `--no-default-model`).
 No env var, no manual JSON editing. Restart OpenCode and it's ready in any directory.
 
 OpenCode's global config lives at **`~/.config/opencode/opencode.json` on every platform** — on
@@ -144,13 +144,18 @@ Two entries get written, because there are two ways to reach Haven:
 Pass `--port` to `login` if you run the proxy somewhere other than 3301.
 
 **Default model.** By default, `login` (and the tray app) also sets OpenCode's top-level `model`
-to `haven-local/gpt-oss-120b` — **this changes OpenCode's default model**. Why: the local proxy
+to `haven-local/glm-5-3` — **this changes OpenCode's default model**. Why: the local proxy
 keeps the enclave attestation warm across sessions, so the first prompt is fast; the in-process
 `haven/…` path re-attests on the first prompt of every OpenCode session. Notes:
 
 - It assumes the proxy is running (`haven-proxy startup on`, or the tray app's launch-at-login).
   Without it, the default model fails to connect — `haven/…` models still work.
-- A default you set by hand to another provider (e.g. `anthropic/…`) is **never overwritten**.
+- A default you already have is kept, also a Haven one. Two exceptions: a Haven model that the
+  backend no longer serves is replaced, and `haven-local/gpt-oss-120b` (the default that earlier
+  releases wrote) moves to GLM-5.3 once. If you set it back after that, it stays.
+- GLM-5.3 costs more per token than GPT-OSS 120B; see the prices below.
+- To let Haven replace your default model and your `external_directory` rules, turn off **Keep
+  existing OpenCode settings** in the tray menu. It is on by default, and `login` honors it too.
 - Opt out with `haven-proxy login --no-default-model`, the tray menu toggle, or the installer
   checkbox; `--default-model` re-enables it.
 - OpenCode remembers the last-used model per project, so the default only applies to fresh
@@ -168,7 +173,7 @@ list, so OpenCode asks you first:
 - It is a prompt, not a sandbox. OpenCode finds the paths in a shell command on a best-effort basis.
 - It uses OpenCode's current `permissions` syntax; an old OpenCode release may not read it.
 - If your config already has an `external_directory` rule (or the legacy `permission` object sets
-  one), yours stays and nothing is added.
+  one), yours stays and nothing is added, unless you turned off **Keep existing OpenCode settings**.
 - Opt out with `haven-proxy login --no-external-dir-prompt`, the tray menu toggle, or the installer
   checkbox; `--external-dir-prompt` re-enables it.
 
@@ -176,6 +181,8 @@ list, so OpenCode asks you first:
 
 ```json
 {
+  "model": "haven/glm-5-3",
+  "permissions": [{ "action": "external_directory", "resource": "*", "effect": "ask" }],
   "provider": {
     "haven": {
       "npm": "github:jan3dev/haven-proxy#semver:*",
@@ -203,7 +210,7 @@ only for staging or local dev.
 `HAVEN_API_KEY` env var, then from `~/.haven-proxy/config.json`, so the key never lands in a config
 file you share or commit. Set it explicitly only if you want a different key per project.
 
-Restart OpenCode after editing, then pick the `haven-local/gpt-oss-120b` model (or `haven/gpt-oss-120b`
+Restart OpenCode after editing, then pick the `haven-local/glm-5-3` model (or `haven/glm-5-3`
 for the proxy-less path).
 
 > If a project-level `opencode.json` (or a global `opencode.jsonc`) also defines a `haven` provider,
